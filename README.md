@@ -36,7 +36,9 @@ combos before spending money, not for bragging rights.
   here: peak horsepower and torque across saved runs on one chart, so
   the power gain shows as the build progresses. Each run keeps its
   combo (baseline, carb, cam, exhaust, displacement) and its date;
-  any run can be deleted. Runs live on this device only
+  tap **Load** on any run to put its combo back on the Dyno tab,
+  tweak it, and run it again — loading never edits or deletes the
+  saved run. Any run can be deleted. Runs live on this device only
   (localStorage, 50 most recent) — nothing is uploaded anywhere, and
   every saved run stays labeled ESTIMATE.
 - **Catalog tab** — every baseline, carb, and cam in the dyno with its

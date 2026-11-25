@@ -1,9 +1,9 @@
 /* Pocket Garage Dyno service worker — caches the app shell so the
  * dyno works offline in the garage. Plain JavaScript, no runtime
  * download, no network at all. Version the cache name on release. */
-var CACHE = 'garage-dyno-v11';
+var CACHE = 'garage-dyno-v14';
 var ASSETS = [
-  './', './index.html', './dyno.js', './app.js', './styles.css',
+  './', './index.html', './dyno.js', './handoff.js', './app.js', './sw-update.js', './styles.css',
   './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png'
 ];
@@ -12,8 +12,14 @@ self.addEventListener('install', function (event) {
   event.waitUntil(
     caches.open(CACHE).then(function (cache) {
       return cache.addAll(ASSETS);
-    }).then(function () { return self.skipWaiting(); })
+    })
   );
+});
+
+/* Update button: the waiting worker takes over only when the user taps
+ * "Update available" — no install-time skipWaiting (see sw-update.js). */
+self.addEventListener('message', function (e) {
+  if (e.data && e.data.type === 'SKIP_WAITING') self.skipWaiting();
 });
 
 self.addEventListener('activate', function (event) {

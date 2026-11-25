@@ -235,6 +235,8 @@ legend {
 }
 table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 1rem; }
 th, td { padding: 10px 8px; text-align: left; border-bottom: 1px dotted var(--line-strong); font-variant-numeric: tabular-nums; }
+td.actions { white-space: nowrap; }
+td.actions button { margin: 2px 4px 2px 0; }
 th {
   background: transparent;
   color: var(--muted);
@@ -330,6 +332,7 @@ details summary { cursor: pointer; font-family: "UnifrakturCook", serif; font-si
 }
 .nav button:hover { transform: none; box-shadow: none; color: var(--ink); }
 .nav button.active { color: var(--accent-bright); border-bottom: 3px solid var(--accent); }
+.nav .pg-sw-update { flex: none; border: 1px solid var(--accent); border-radius: var(--radius); color: var(--accent-bright); padding: 12px 14px; margin: 6px 0; }
 .preset-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
 .preset-row button { margin: 0; }
 .kbd-hint { font-size: .95rem; color: var(--muted); }

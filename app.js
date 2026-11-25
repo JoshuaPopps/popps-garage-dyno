@@ -4,7 +4,10 @@
  */
 "use strict";
 
-/* global DATA, estimate, compare, stockCombo, validateData, UnsupportedError */
+/* global DATA, estimate, compare, stockCombo, validateData, UnsupportedError,
+   HISTORY_MAX_RUNS, historyValidRecord, historyAdd, historyDelete,
+   historyLoadableRun, historySorted, historyChartSeries, makeRunRecord,
+   Dyno_Handoff */
 
 function el(id) { return document.getElementById(id); }
 function val(id) { return el(id).value.trim(); }
@@ -28,6 +31,7 @@ function f1(x) { return x.toFixed(1); }
  * array under one versioned key. */
 var HISTORY_KEY = "pocket-garage-dyno-runs-v1";
 var lastRun = null; /* {combo, result, tempF, altFt} from the latest run */
+var sendRunId = null; /* id of the saved run the send panel is asking about */
 
 function loadRuns() {
   try {
@@ -141,15 +145,18 @@ function onBaselineChange(prefix) {
 
 function setCombo(prefix, combo) {
   fillComboForm(prefix, combo.baseline);
-  if (combo.displacement_ci) el(prefix + "-disp").value = String(combo.displacement_ci);
-  if (combo.compression) el(prefix + "-cr").value = String(combo.compression);
+  /* Assign every field, blank included: a loaded run with stock
+   * displacement must clear a big-bore value left in the box, not
+   * silently keep it. */
+  el(prefix + "-disp").value = combo.displacement_ci ? String(combo.displacement_ci) : "";
+  el(prefix + "-cr").value = combo.compression ? String(combo.compression) : "";
   el(prefix + "-carb").value = combo.carb || "";
   el(prefix + "-cam").value = combo.cam || "";
   el(prefix + "-exhaust").value = combo.exhaust || "stock";
   el(prefix + "-heads").value = combo.heads || "stock";
   el(prefix + "-air").value = combo.air || "stock";
   el(prefix + "-fuel").value = combo.fuel || "pump";
-  if (combo.rev_limit) el(prefix + "-revlimit").value = String(combo.rev_limit);
+  el(prefix + "-revlimit").value = combo.rev_limit ? String(combo.rev_limit) : "";
 }
 
 function readCombo(prefix) {
@@ -306,7 +313,9 @@ function renderHistory() {
     html.push('<div class="card"><p>No saved runs yet. Run the dyno, ' +
       "then tap <strong>Save this run</strong> under the results — " +
       "each saved run lands here with its combo and its numbers, and " +
-      "the chart shows the power climbing as the build progresses.</p></div>");
+      "the chart shows the power climbing as the build progresses. " +
+      "Tap <strong>Load</strong> on any saved run to put its combo " +
+      "back on the Dyno tab, tweak it, and run it again.</p></div>");
     host.innerHTML = html.join("");
     return;
   }
@@ -332,13 +341,114 @@ function renderHistory() {
     html.push("<tr><td>" + esc(date) + "</td><td>" + esc(r.label) + "</td>" +
       '<td class="num">' + f1(r.peak_hp) + " @ " + r.peak_hp_rpm + " rpm</td>" +
       '<td class="num">' + f1(r.peak_tq) + " @ " + r.peak_tq_rpm + " rpm</td>" +
-      '<td class="num"><button type="button" class="danger" data-delete-run="' + esc(r.id) + '">Delete</button></td></tr>');
+      '<td class="num actions"><button type="button" class="secondary" data-load-run="' + esc(r.id) + '">Load</button> ' +
+      '<button type="button" class="secondary" data-send-run="' + esc(r.id) + '">Send to Build Sheets</button> ' +
+      '<button type="button" class="danger" data-delete-run="' + esc(r.id) + '">Delete</button></td></tr>');
   }
   html.push("</table>");
   html.push('<p class="muted">Runs stay on this device only — nothing is ' +
     "uploaded anywhere. The list holds the " + HISTORY_MAX_RUNS +
-    " most recent runs; older ones drop off as new ones are saved.</p>");
+    " most recent runs; older ones drop off as new ones are saved. " +
+    "Tap <strong>Send to Build Sheets</strong> on any run to add it as an " +
+    "Idea mod on that bike's build sheet — you pick the bike first, " +
+    "and Build Sheets asks you to confirm before it writes anything.</p>");
   host.innerHTML = html.join("");
+}
+
+/* Load a saved run back onto the Dyno tab: its combo — and the air
+ * it was run in — fills the form, then it re-runs so the numbers on
+ * screen match the loaded combo. The saved record itself is never
+ * touched: loading neither edits nor deletes history, and the
+ * re-run is a fresh estimate, still labeled ESTIMATE. */
+function loadSavedRun(id) {
+  var runs = loadRuns();
+  var rec = null;
+  for (var i = 0; i < runs.length; i++) {
+    if (runs[i].id === id) { rec = runs[i]; break; }
+  }
+  var loaded = rec && historyLoadableRun(rec);
+  if (!loaded) return;
+  setCombo("a", loaded.combo);
+  el("a-temp").value = String(loaded.tempF);
+  el("a-alt").value = String(loaded.altFt);
+  var c = DATA.CAMS[loaded.combo.cam];
+  el("a-cam-info").innerHTML = c ? camInfo(c) : "";
+  document.querySelector('.nav button[data-view="view-dyno"]').click();
+  runDyno();
+  var d = new Date(rec.savedAt);
+  var date = d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  var note = document.createElement("div");
+  note.className = "card";
+  note.innerHTML = "Loaded saved run — <strong>" + esc(rec.label) + "</strong> (" + esc(date) +
+    "). Tweak any field and hit <strong>Run the dyno</strong>; the numbers are still estimates.";
+  el("results-a").insertBefore(note, el("results-a").firstChild);
+}
+
+/* Send a saved run to Garage Build Sheets (HANDOFF-FORMAT.md v1.1,
+ * kind "dyno-run-to-mod"). The dyno stores no bike on a run, so the
+ * panel asks which bike — three radios, none pre-selected, and the
+ * Send button stays disabled until one is picked. No bike, no send:
+ * Dyno_Handoff.buildUrl throws without a roster bike, and the panel
+ * never offers a default. On send the link opens Build Sheets,
+ * which shows its own confirm card before writing anything. */
+function clearSendPanel() {
+  sendRunId = null;
+  var host = el("send-panel");
+  if (host) host.innerHTML = "";
+}
+function renderSendPanel(id) {
+  var host = el("send-panel");
+  if (!host) return;
+  var runs = loadRuns();
+  var rec = null;
+  for (var i = 0; i < runs.length; i++) {
+    if (runs[i].id === id) { rec = runs[i]; break; }
+  }
+  if (!rec) { clearSendPanel(); return; }
+  sendRunId = id;
+  var d = new Date(rec.savedAt);
+  var date = d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  var html = [];
+  html.push('<div class="card"><h3 style="margin-top:0">Send this run to Build Sheets?</h3>');
+  html.push("<p><strong>" + esc(rec.label) + "</strong> (" + esc(date) + ") — " +
+    f1(rec.peak_hp) + " hp @ " + rec.peak_hp_rpm + " rpm / " + f1(rec.peak_tq) +
+    " ft-lb @ " + rec.peak_tq_rpm + " rpm (estimate).</p>");
+  html.push("<p>Which bike is this run for? The dyno does not know — " +
+    "a run carries no bike, and the baseline alone cannot tell " +
+    "(the Evo 1340 could be either the Fat Boy or the Softail).</p>");
+  for (var k = 0; k < Dyno_Handoff.ROSTER.length; k++) {
+    var b = Dyno_Handoff.ROSTER[k];
+    html.push('<label><input type="radio" name="send-bike" value="' + esc(b.rosterKey) + '"> ' +
+      esc(b.name) + ' <span class="muted">(' + esc(b.carb) + ")</span></label>");
+  }
+  html.push('<p class="muted">Build Sheets adds it as one mod — stage ' +
+    "Idea, category Engine, cost $0 — and asks you to confirm there " +
+    "before it writes anything. Nothing is sent until you pick a bike.</p>");
+  html.push('<button type="button" id="send-to-buildsheets" disabled>Send to Build Sheets</button> ' +
+    '<button type="button" class="secondary" id="send-cancel">Cancel</button> ' +
+    '<span class="muted" id="send-note"></span></div>');
+  host.innerHTML = html.join("");
+  var radios = host.querySelectorAll('input[name="send-bike"]');
+  for (var r = 0; r < radios.length; r++) {
+    radios[r].addEventListener("change", function () {
+      el("send-to-buildsheets").disabled = false;
+    });
+  }
+  el("send-cancel").addEventListener("click", clearSendPanel);
+  el("send-to-buildsheets").addEventListener("click", function () {
+    var picked = host.querySelector('input[name="send-bike"]:checked');
+    if (!picked) {
+      el("send-note").textContent = "Pick a bike first.";
+      return;
+    }
+    var bike = Dyno_Handoff.bikeForKey(picked.value);
+    try {
+      window.location.href = Dyno_Handoff.buildUrl(rec, bike);
+    } catch (e) {
+      el("send-note").textContent = "Could not send: " + e.message;
+    }
+  });
+  host.scrollIntoView();
 }
 
 // ---------------- results ----------------
@@ -568,6 +678,10 @@ function init() {
   el("catalog").innerHTML = catalogHtml();
   renderHistory();
   el("history-content").addEventListener("click", function (event) {
+    var sendId = event.target.getAttribute && event.target.getAttribute("data-send-run");
+    if (sendId) { renderSendPanel(sendId); return; }
+    var loadId = event.target.getAttribute && event.target.getAttribute("data-load-run");
+    if (loadId) { loadSavedRun(loadId); return; }
     var id = event.target.getAttribute && event.target.getAttribute("data-delete-run");
     if (!id) return;
     if (!window.confirm("Delete this saved run? It cannot be undone.")) return;
@@ -614,5 +728,6 @@ if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("./sw.js").catch(function () {});
   });
 }
+var swUpdate = PG_SWUpdate.init({ container: document.querySelector(".nav") });
 
 init();

@@ -3365,6 +3365,46 @@ function historyDelete(runs, id) {
   return runs.filter(function (r) { return r.id !== id; });
 }
 
+/* Load a saved run back into the Dyno form. A record saved under an
+ * older catalog may name a carb, cam, or bolt-on that no longer
+ * exists — or a cam from another family, which the cam select would
+ * never offer for this baseline. Those fields fall back to the
+ * baseline's stock parts instead of leaving a select with no
+ * matching option. A record with an unknown baseline (or no combo
+ * at all) is not loadable — null. The conditions ride along so the
+ * loaded run re-runs in the air it was saved in. */
+function historyLoadableRun(rec) {
+  if (!rec || !rec.combo || !DATA.BASELINES[rec.combo.baseline]) return null;
+  var b = DATA.BASELINES[rec.combo.baseline];
+  var c = rec.combo;
+  function numField(v) {
+    return (typeof v === "number" && isFinite(v) && v > 0) ? v : null;
+  }
+  function pick(table, key, fallback) {
+    return (key && table[key]) ? key : fallback;
+  }
+  var cam = c.cam;
+  if (!cam || !DATA.CAMS[cam] || DATA.CAMS[cam].families.indexOf(b.family) === -1) {
+    cam = b.stock_cam;
+  }
+  return {
+    combo: {
+      baseline: c.baseline,
+      displacement_ci: numField(c.displacement_ci),
+      compression: numField(c.compression),
+      carb: pick(DATA.CARBS, c.carb, b.stock_carb),
+      cam: cam,
+      exhaust: pick(DATA.EXHAUSTS, c.exhaust, "stock"),
+      heads: pick(DATA.HEADS, c.heads, "stock"),
+      air: pick(DATA.AIR_CLEANERS, c.air, "stock"),
+      fuel: pick(DATA.FUELS, c.fuel, "pump"),
+      rev_limit: numField(c.rev_limit)
+    },
+    tempF: (typeof rec.tempF === "number" && isFinite(rec.tempF)) ? rec.tempF : 77,
+    altFt: (typeof rec.altFt === "number" && isFinite(rec.altFt) && rec.altFt >= 0) ? rec.altFt : 0
+  };
+}
+
 function historyChartSeries(runs) {
   var sorted = historySorted(runs.filter(historyValidRecord));
   var hp = sorted.map(function (r) { return r.peak_hp; });
@@ -3487,6 +3527,7 @@ if (typeof module !== "undefined" && module.exports) {
     historySorted: historySorted,
     historyAdd: historyAdd,
     historyDelete: historyDelete,
+    historyLoadableRun: historyLoadableRun,
     historyChartSeries: historyChartSeries
   };
 }
