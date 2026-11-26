@@ -31,6 +31,13 @@
  *     alongside SAE J1349 corrected HP. The correction formula is
  *     verified against the published standard, not quoted from
  *     memory — see the SAE J1349 section below for the sources.
+ *     The saved-run compare corrects BOTH runs through that same function before
+ *     overlaying them (compareSavedRunsCorrected): each run's
+ *     weather comes from the record (captured from the weather
+ *     card at save time) or is entered at compare time, and a
+ *     run with no weather anywhere overlays as saved, labeled
+ *     UNCORRECTED — never silently corrected with invented
+ *     conditions.
  *
  * DATA (baselines, carbs, cams, exhausts, heads, air, fuel, presets)
  * is generated into this file — edit the DATA block directly; every
@@ -3292,12 +3299,22 @@ function compare(comboA, comboB) {
 // exercise them without a browser. A run record is a plain object:
 //
 //   { id, savedAt (ISO string), label, combo, peak_hp, peak_hp_rpm,
-//     peak_tq, peak_tq_rpm, tempF, altFt }
+//     peak_tq, peak_tq_rpm, tempF, altFt, wx }
 //
 // peak_hp / peak_tq are the CORRECTED (standard-day) estimates — the
 // same numbers the Dyno tab shows big. The conditions the run was made
 // in (tempF/altFt) ride along for context. Everything stays labeled
 // ESTIMATE in the UI; a saved run is not a dyno sheet.
+//
+// wx is the dyno-room weather recorded with the run, when the user
+// had the weather-correction card filled in at save time:
+//   { tempF, pressureInHg, relHumidityPct } — station (absolute)
+//   pressure, never the weather-report figure. It is null on runs
+//   saved before v17 and on runs saved with the weather card empty.
+// A run carries no invented weather: a half-filled wx refuses at
+// save time (normalizeWx), and the corrected compare treats a run
+// with no wx — and no weather entered at compare time — as
+// UNCORRECTED, shown as saved, never silently corrected.
 
 var HISTORY_MAX_RUNS = 50;
 
@@ -3315,7 +3332,7 @@ function historyLabel(combo) {
   return parts.join(" · ");
 }
 
-function makeRunRecord(combo, result, savedAt, tempF, altFt) {
+function makeRunRecord(combo, result, savedAt, tempF, altFt, wx) {
   if (!combo || !DATA.BASELINES[combo.baseline]) {
     throw new Error("cannot save a run: unknown baseline");
   }
@@ -3324,6 +3341,7 @@ function makeRunRecord(combo, result, savedAt, tempF, altFt) {
   }
   var at = savedAt || new Date().toISOString();
   if (isNaN(Date.parse(at))) throw new Error("cannot save a run: bad date");
+  var weather = normalizeWx(wx); /* null when absent; throws on partial */
   return {
     id: "r" + Date.now().toString(36) + Math.floor(Math.random() * 0x100000).toString(36),
     savedAt: at,
@@ -3345,8 +3363,60 @@ function makeRunRecord(combo, result, savedAt, tempF, altFt) {
     peak_tq: roundTo(result.peak_tq, 1),
     peak_tq_rpm: result.peak_tq_rpm,
     tempF: (tempF === undefined || tempF === null) ? 77 : tempF,
-    altFt: (altFt === undefined || altFt === null) ? 0 : altFt
+    altFt: (altFt === undefined || altFt === null) ? 0 : altFt,
+    wx: weather
   };
+}
+
+/* Dyno-room weather, shared by the save path and the corrected
+ * compare. wx is null/undefined (no weather) or an object with
+ * tempF, pressureInHg, relHumidityPct. A field that is blank ("",
+ * null, undefined, NaN) counts as missing: all three blank means
+ * "no weather" and returns null; some blank refuses, naming the
+ * missing field — a correction from half a weather station is
+ * worse than none, same rule as the weather-correction card.
+ * Ranges are the same bounds correctHorsepower() enforces. */
+function wxFieldMissing(v) {
+  return v === null || v === undefined || v === "" ||
+    typeof v !== "number" || isNaN(v);
+}
+function normalizeWx(wx) {
+  if (!wx) return null;
+  var missing = [];
+  if (wxFieldMissing(wx.tempF)) missing.push("Temperature");
+  if (wxFieldMissing(wx.pressureInHg)) missing.push("Barometric pressure");
+  if (wxFieldMissing(wx.relHumidityPct)) missing.push("Relative humidity");
+  if (missing.length === 3) return null; /* all blank = no weather */
+  if (missing.length) {
+    throw new Error(missing.join(", ") + (missing.length > 1 ? " are" : " is") +
+      " missing — enter all three weather fields or none.");
+  }
+  if (wx.tempF < -20 || wx.tempF > 130) {
+    throw new Error("Temperature must be between -20 and 130 °F.");
+  }
+  if (wx.pressureInHg < 20 || wx.pressureInHg > 32) {
+    throw new Error("Barometric pressure must be between 20 and 32 inHg — station pressure, not the sea-level-adjusted weather-report figure.");
+  }
+  if (wx.relHumidityPct < 0 || wx.relHumidityPct > 100) {
+    throw new Error("Relative humidity must be between 0 and 100%.");
+  }
+  return {
+    tempF: wx.tempF,
+    pressureInHg: wx.pressureInHg,
+    relHumidityPct: wx.relHumidityPct
+  };
+}
+function wxIsValid(wx) {
+  try { return normalizeWx(wx) !== null; } catch (e) { return false; }
+}
+
+/* The weather recorded with a run, or null. A stored record whose
+ * wx is somehow partial (hand-edited storage) reads as no weather
+ * rather than breaking the History tab — historyValidRecord keeps
+ * such records out of the list in the first place. */
+function recordedWeather(rec) {
+  if (!rec || !rec.wx) return null;
+  try { return normalizeWx(rec.wx); } catch (e) { return null; }
 }
 
 function historyValidRecord(rec) {
@@ -3354,7 +3424,8 @@ function historyValidRecord(rec) {
     typeof rec.savedAt === "string" && !isNaN(Date.parse(rec.savedAt)) &&
     typeof rec.peak_hp === "number" && rec.peak_hp > 0 &&
     typeof rec.peak_tq === "number" && rec.peak_tq > 0 &&
-    !!rec.combo && !!DATA.BASELINES[rec.combo.baseline];
+    !!rec.combo && !!DATA.BASELINES[rec.combo.baseline] &&
+    (!rec.wx || wxIsValid(rec.wx));
 }
 
 function historySorted(runs) {
@@ -3430,6 +3501,112 @@ function compareSavedRuns(recA, recB) {
   if (!a || !b) throw new Error("compare saved runs: a saved run is no longer loadable");
   var ra = estimate(a.combo), rb = estimate(b.combo);
   return [ra, rb, resultDiff(ra, rb)];
+}
+
+/* Scale a whole estimate result by one factor: every curve point
+ * (torque and horsepower together, so hp == tq x rpm / 5252 still
+ * holds at every point) and the peaks re-read off the scaled
+ * curve. Used to move a result between standard-day power, power
+ * in the air it was run in, and SAE J1349 corrected power. */
+function scaleResult(result, factor) {
+  var scaled = result.curve.map(function (p) {
+    return [p[0], roundTo(p[1] * factor, 1), roundTo(p[2] * factor, 1)];
+  });
+  var peakHpPt = scaled[0], peakTqPt = scaled[0];
+  for (var j = 1; j < scaled.length; j++) {
+    if (scaled[j][2] > peakHpPt[2]) peakHpPt = scaled[j];
+    if (scaled[j][1] > peakTqPt[1]) peakTqPt = scaled[j];
+  }
+  var out = {};
+  for (var k in result) {
+    if (Object.prototype.hasOwnProperty.call(result, k)) out[k] = result[k];
+  }
+  out.curve = scaled;
+  out.peak_hp = peakHpPt[2];
+  out.peak_hp_rpm = peakHpPt[0];
+  out.peak_tq = peakTqPt[1];
+  out.peak_tq_rpm = peakTqPt[0];
+  return out;
+}
+
+/* Which weather corrects this run: weather entered at compare time
+ * wins; a blank override (all three fields blank) falls back to
+ * the weather recorded with the run; a half-filled override
+ * refuses, naming the missing field. Returns a complete weather
+ * object or null (no weather anywhere). */
+function resolveCompareWeather(rec, wxOverride) {
+  var over = normalizeWx(wxOverride || null);
+  if (over) return over;
+  return recordedWeather(rec);
+}
+
+/* Correct one saved run to SAE J1349 for the compare.
+ *
+ * The re-estimated curve IS standard-day (corrected) power, so the
+ * chain runs backwards first: the run's recorded Conditions
+ * (tempF/altFt) give the factor the Dyno tab already uses, and
+ * dividing by it recovers the power in the air the run was made
+ * in — the observed figure. That observed power is then corrected
+ * with real weather-station inputs (recorded with the run, or
+ * entered at compare time) through the same correctHorsepower()
+ * the weather card uses. When the station weather matches the
+ * recorded Conditions air, the chain round-trips to the saved
+ * peak; when it differs, the corrected peak moves accordingly.
+ *
+ * The Conditions step reuses the existing approximation (pressure
+ * from altitude, humidity assumed 0) — the same one the Dyno tab
+ * shows — while the station-weather step is the precise one. No
+ * step invents conditions: with no weather anywhere the run is
+ * returned UNCORRECTED, overlaid as saved, and the status line
+ * says so in plain words.
+ *
+ * Returns { rec, standard, observed, overlay, factor, weather,
+ * corrected, outsideValidRange, status }: overlay is the curve to
+ * draw (corrected, or the standard-day result when uncorrected). */
+function correctSavedRun(rec, wxOverride) {
+  var loaded = historyLoadableRun(rec);
+  if (!loaded) throw new Error("compare saved runs: a saved run is no longer loadable");
+  var standard = estimate(loaded.combo);
+  var cfAlt = saeCorrectionFactor(loaded.tempF, loaded.altFt);
+  var observed = scaleResult(standard, 1.0 / cfAlt);
+  var weather = resolveCompareWeather(rec, wxOverride);
+  if (!weather) {
+    return {
+      rec: rec, standard: standard, observed: observed,
+      overlay: standard, factor: null, weather: null,
+      corrected: false, outsideValidRange: false,
+      status: "UNCORRECTED — no weather recorded with this run and none entered at compare time; shown as saved (standard-day estimate)."
+    };
+  }
+  var corr = correctHorsepower(observed.peak_hp, weather.tempF,
+    weather.pressureInHg, weather.relHumidityPct);
+  return {
+    rec: rec, standard: standard, observed: observed,
+    overlay: scaleResult(observed, corr.factor),
+    factor: corr.factor, weather: weather,
+    corrected: true, outsideValidRange: corr.outsideValidRange,
+    status: "Corrected to SAE J1349 (CF " + corr.factor.toFixed(3) + ") from " +
+      weather.tempF + " °F, " + weather.pressureInHg + " inHg station pressure, " +
+      weather.relHumidityPct + "% RH — observed " + corr.observedHp.toFixed(1) +
+      " hp in that air, corrected " + corr.correctedHp.toFixed(1) + " hp."
+  };
+}
+
+/* Compare two saved runs with SAE J1349 correction: both runs are
+ * corrected (each with its own weather — recorded, or entered at
+ * compare time) before overlaying, and the difference is taken on
+ * the overlaid peaks. A run with no weather anywhere overlays as
+ * saved and is flagged UNCORRECTED in its status — the compare
+ * never silently corrects with invented conditions, and it never
+ * refuses a pair of old runs outright. Same-run, missing, and
+ * unloadable guards as compareSavedRuns. Returns
+ * { a, b, diff } where a/b are correctSavedRun results. */
+function compareSavedRunsCorrected(recA, wxA, recB, wxB) {
+  if (!recA || !recB) throw new Error("compare saved runs: pick two saved runs");
+  if (recA.id === recB.id) throw new Error("compare saved runs: pick two different runs");
+  var a = correctSavedRun(recA, wxA);
+  var b = correctSavedRun(recB, wxB);
+  return { a: a, b: b, diff: resultDiff(a.overlay, b.overlay) };
 }
 
 function historyChartSeries(runs) {
@@ -3705,6 +3882,13 @@ if (typeof module !== "undefined" && module.exports) {
     historyDelete: historyDelete,
     historyLoadableRun: historyLoadableRun,
     compareSavedRuns: compareSavedRuns,
+    normalizeWx: normalizeWx,
+    wxIsValid: wxIsValid,
+    recordedWeather: recordedWeather,
+    scaleResult: scaleResult,
+    resolveCompareWeather: resolveCompareWeather,
+    correctSavedRun: correctSavedRun,
+    compareSavedRunsCorrected: compareSavedRunsCorrected,
     historyChartSeries: historyChartSeries
   };
 }

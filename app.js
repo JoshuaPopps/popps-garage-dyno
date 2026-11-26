@@ -7,7 +7,8 @@
 /* global DATA, estimate, compare, stockCombo, validateData, UnsupportedError,
    HISTORY_MAX_RUNS, historyValidRecord, historyAdd, historyDelete,
    historyLoadableRun, historySorted, historyChartSeries, makeRunRecord,
-   compareSavedRuns, correctHorsepower, Dyno_Handoff */
+   compareSavedRuns, compareSavedRunsCorrected, recordedWeather,
+   correctHorsepower, Dyno_Handoff */
 
 function el(id) { return document.getElementById(id); }
 function val(id) { return el(id).value.trim(); }
@@ -363,8 +364,11 @@ function renderHistory() {
   } else {
     html.push('<p class="muted">Pick any two saved runs — the dyno ' +
       "re-runs their combos and overlays both horsepower and torque " +
-      "curves on one chart, with each run's peaks. Same as the A / B " +
-      "tab, but from runs you already saved.</p>");
+      "curves on one chart, with each run's peaks. Before overlaying, " +
+      "each run is corrected to SAE J1349 using the weather recorded " +
+      "with it, or weather you enter below; a run with no weather " +
+      "anywhere compares raw and says so. Same as the A / B tab, " +
+      "but from runs you already saved.</p>");
     /* Newest first; A defaults to the newest run, B to the next. */
     function runOption(r, selected) {
       var d = new Date(r.savedAt);
@@ -382,6 +386,30 @@ function renderHistory() {
     html.push('<label>Run A<select id="saved-compare-a">' + optsA + "</select></label>");
     html.push('<label>Run B<select id="saved-compare-b">' + optsB + "</select></label>");
     html.push("</div>");
+    /* Weather for the SAE J1349 correction, per run. Blank means
+     * "use the weather recorded with that run" (the note under
+     * each set says what was recorded); all three fields correct
+     * with different weather. A half-filled set refuses, naming
+     * the missing field — same rule as the weather card. */
+    html.push('<p class="muted">Weather (SAE J1349) — leave a run\'s ' +
+      "weather blank to use what was recorded with it; enter all " +
+      "three fields to correct with different weather. Use station " +
+      "(absolute) pressure from the dyno-room barometer, not the " +
+      "sea-level-adjusted weather-report figure.</p>");
+    html.push('<div class="grid2">');
+    html.push('<fieldset><legend>Run A weather</legend>' +
+      '<p class="muted" id="saved-wx-a-note"></p>' +
+      '<label>Temperature (°F)<input type="number" id="saved-wx-a-temp" min="-20" max="130" step="1" inputmode="numeric"></label>' +
+      '<label>Station pressure (inHg)<input type="number" id="saved-wx-a-pressure" min="20" max="32" step="0.01" inputmode="decimal"></label>' +
+      '<label>Relative humidity (%)<input type="number" id="saved-wx-a-rh" min="0" max="100" step="1" inputmode="numeric"></label>' +
+      "</fieldset>");
+    html.push('<fieldset><legend>Run B weather</legend>' +
+      '<p class="muted" id="saved-wx-b-note"></p>' +
+      '<label>Temperature (°F)<input type="number" id="saved-wx-b-temp" min="-20" max="130" step="1" inputmode="numeric"></label>' +
+      '<label>Station pressure (inHg)<input type="number" id="saved-wx-b-pressure" min="20" max="32" step="0.01" inputmode="decimal"></label>' +
+      '<label>Relative humidity (%)<input type="number" id="saved-wx-b-rh" min="0" max="100" step="1" inputmode="numeric"></label>' +
+      "</fieldset>");
+    html.push("</div>");
     html.push('<button type="button" class="big" id="run-saved-compare">Compare these runs</button>');
     html.push('<div id="results-saved-compare"></div>');
   }
@@ -389,6 +417,29 @@ function renderHistory() {
   host.innerHTML = html.join("");
   var cmpBtn = el("run-saved-compare");
   if (cmpBtn) cmpBtn.addEventListener("click", runSavedCompare);
+  /* Weather notes follow the picked runs: each note shows the
+   * weather recorded with that run, or that none was recorded. */
+  function updateSavedWxNotes() {
+    var runs = loadRuns();
+    [["saved-compare-a", "saved-wx-a-note"],
+     ["saved-compare-b", "saved-wx-b-note"]].forEach(function (spec) {
+      var note = el(spec[1]);
+      if (!note) return;
+      var picked = val(spec[0]), rec = null;
+      for (var i = 0; i < runs.length; i++) {
+        if (runs[i].id === picked) { rec = runs[i]; break; }
+      }
+      var wx = rec && recordedWeather(rec);
+      note.textContent = wx
+        ? "Recorded with this run: " + wx.tempF + " °F, " + wx.pressureInHg +
+          " inHg station pressure, " + wx.relHumidityPct + "% RH — leave blank to use it."
+        : "No weather recorded with this run — enter all three here, or leave blank to compare raw (uncorrected).";
+    });
+  }
+  var selA = el("saved-compare-a"), selB = el("saved-compare-b");
+  if (selA) selA.addEventListener("change", updateSavedWxNotes);
+  if (selB) selB.addEventListener("change", updateSavedWxNotes);
+  updateSavedWxNotes();
 }
 
 /* Load a saved run back onto the Dyno tab: its combo — and the air
@@ -559,12 +610,27 @@ function runDyno() {
     '<span class="muted" id="save-run-note"></span>';
   el("results-a").appendChild(row);
   el("save-run").addEventListener("click", function () {
+    /* Dyno-room weather rides along when the weather-correction
+     * card is fully filled in (station pressure present): the
+     * corrected compare uses it. A half-filled card records no
+     * weather — the note says so — rather than guessing the
+     * missing fields. */
+    var wx = null, wxNote = "";
+    if (val("wx-pressure")) {
+      if (val("wx-temp") && val("wx-rh")) {
+        wx = { tempF: num("wx-temp", null), pressureInHg: num("wx-pressure", null),
+          relHumidityPct: num("wx-rh", null) };
+        wxNote = " Weather recorded with this run.";
+      } else {
+        wxNote = " No weather recorded — the weather card was half-filled.";
+      }
+    }
     try {
       var runs = historyAdd(loadRuns(), makeRunRecord(lastRun.combo, lastRun.result,
-        new Date().toISOString(), lastRun.tempF, lastRun.altFt));
+        new Date().toISOString(), lastRun.tempF, lastRun.altFt, wx));
       saveRuns(runs);
       el("save-run-note").textContent = "Saved — " + runs.length + " run" +
-        (runs.length === 1 ? "" : "s") + " in history.";
+        (runs.length === 1 ? "" : "s") + " in history." + wxNote;
       el("save-run").disabled = true;
       renderHistory();
     } catch (e) {
@@ -622,12 +688,16 @@ function runCompare() {
   el("results-compare").innerHTML = html.join("");
 }
 
-/* Compare two saved runs: overlay their HP and torque curves on one
- * chart, same drawing code as the A / B tab (solid purple/chrome for
- * A, dashed for B). The curves are re-estimated from the saved
- * combos, so they match the saved peaks; the table shows each run's
- * peaks and the difference. Picking the same run twice is refused
- * by compareSavedRuns. */
+/* Compare two saved runs: correct BOTH to SAE J1349 first (each
+ * with its own weather — recorded with the run, or entered at
+ * compare time), then overlay their HP and torque curves on one
+ * chart, same drawing code as the A / B tab (solid purple/chrome
+ * for A, dashed for B). The table shows each run's corrected
+ * peaks with the correction factor visible; a run with no weather
+ * anywhere overlays as saved and is labeled UNCORRECTED, with its
+ * uncorrected values shown, never silently corrected. Picking the
+ * same run twice is refused by compareSavedRunsCorrected, as is
+ * a half-filled weather set (naming the missing field). */
 function runSavedCompare() {
   var host = el("results-saved-compare");
   if (!host) return;
@@ -638,18 +708,29 @@ function runSavedCompare() {
     if (runs[i].id === aId) recA = runs[i];
     if (runs[i].id === bId) recB = runs[i];
   }
-  var ra, rb, d;
+  /* Weather entered at compare time: all three fields per run, or
+   * all three blank to use what was recorded with the run. */
+  function readSavedWx(prefix) {
+    var t = val(prefix + "-temp"), p = val(prefix + "-pressure"), r = val(prefix + "-rh");
+    if (!t && !p && !r) return null;
+    return { tempF: num(prefix + "-temp", null),
+      pressureInHg: num(prefix + "-pressure", null),
+      relHumidityPct: num(prefix + "-rh", null) };
+  }
+  var res;
   try {
-    var res = compareSavedRuns(recA, recB);
-    ra = res[0]; rb = res[1]; d = res[2];
+    res = compareSavedRunsCorrected(recA, readSavedWx("saved-wx-a"),
+      recB, readSavedWx("saved-wx-b"));
   } catch (e) {
     host.innerHTML = '<div class="warn">' + esc(e.message) + "</div>";
     return;
   }
+  var ra = res.a.overlay, rb = res.b.overlay, d = res.diff;
   function runDate(r) {
     return new Date(r.savedAt).toLocaleDateString("en-US",
       { month: "short", day: "numeric", year: "numeric" });
   }
+  function uncorrSuffix(corrected) { return corrected ? "" : " (uncorrected)"; }
   var html = [];
   html.push('<div class="estimate-banner">ESTIMATE — crank figures, not a dyno sheet.</div>');
   html.push(chartSvg([
@@ -669,10 +750,17 @@ function runSavedCompare() {
     return (v >= 0 ? "+" : "") + f1(v) + " (" + (pct >= 0 ? "+" : "") + f1(pct) + "%)";
   }
   var rows = [
-    ["Peak HP", f1(ra.peak_hp) + " @ " + ra.peak_hp_rpm + " rpm",
-      f1(rb.peak_hp) + " @ " + rb.peak_hp_rpm + " rpm", fmtDiff(d.hp, d.hp_pct)],
-    ["Peak torque", f1(ra.peak_tq) + " @ " + ra.peak_tq_rpm + " rpm",
-      f1(rb.peak_tq) + " @ " + rb.peak_tq_rpm + " rpm", fmtDiff(d.tq, d.tq_pct)],
+    ["Peak HP (SAE J1349 corrected)",
+      f1(ra.peak_hp) + " @ " + ra.peak_hp_rpm + " rpm" + uncorrSuffix(res.a.corrected),
+      f1(rb.peak_hp) + " @ " + rb.peak_hp_rpm + " rpm" + uncorrSuffix(res.b.corrected),
+      fmtDiff(d.hp, d.hp_pct)],
+    ["Peak torque (SAE J1349 corrected)",
+      f1(ra.peak_tq) + " @ " + ra.peak_tq_rpm + " rpm" + uncorrSuffix(res.a.corrected),
+      f1(rb.peak_tq) + " @ " + rb.peak_tq_rpm + " rpm" + uncorrSuffix(res.b.corrected),
+      fmtDiff(d.tq, d.tq_pct)],
+    ["Correction factor (SAE J1349)",
+      res.a.corrected ? res.a.factor.toFixed(3) : "— (no weather)",
+      res.b.corrected ? res.b.factor.toFixed(3) : "— (no weather)", ""],
     ["Redline", ra.redline + " rpm", rb.redline + " rpm",
       (rb.redline - ra.redline >= 0 ? "+" : "") + (rb.redline - ra.redline)]
   ];
@@ -682,9 +770,29 @@ function runSavedCompare() {
       '</td><td class="num">' + b + '</td><td class="num">' + diff + "</td></tr>");
   }
   html.push("</table>");
+  html.push("<p><strong>Run A — SAE J1349:</strong> " + esc(res.a.status) + "</p>");
+  html.push("<p><strong>Run B — SAE J1349:</strong> " + esc(res.b.status) + "</p>");
+  if (res.a.corrected !== res.b.corrected) {
+    html.push('<div class="warn">Mixed footing — one run is SAE J1349 ' +
+      "corrected and the other is shown as saved (uncorrected), so " +
+      "the difference above mixes a corrected number with an " +
+      "uncorrected one. Enter the missing run's weather to compare " +
+      "them on the same footing.</div>");
+  }
+  if (res.a.outsideValidRange || res.b.outsideValidRange) {
+    html.push('<div class="warn">One run\'s weather is outside the range ' +
+      "SAE J1349 Table 2 says the correction is valid for (dry-air " +
+      "pressure 90–105 kPa, inlet temperature 15–35°C) — treat that " +
+      "run's corrected number as approximate, not a rating.</div>");
+  }
   html.push('<p class="muted">Curves are re-estimated from the saved ' +
     "combos, so they match the saved peaks — the runs themselves are " +
-    "never edited. Both are estimates, not dyno sheets.</p>");
+    "never edited. Both are estimates, not dyno sheets. CF = 1.18 × " +
+    "(99 / Pd) × √((T + 273) / 298) − 0.18, SAE J1349 (Rev JAN2011) " +
+    "§5.6.1. Observed power (what the motor made in the air it was " +
+    "run in) is recovered from each run's recorded Conditions " +
+    "first, then corrected with the dyno-room weather — see About " +
+    "for the full chain.</p>");
   host.innerHTML = html.join("");
 }
 

@@ -16,7 +16,11 @@
  * SAE J1349 weather correction from measured temperature, station
  * pressure and humidity (published worked example, reference-day
  * identity, missing-input refusal, out-of-range flag), A/B compare
- * math, saved-run comparison (overlay two saved runs on one chart), run-history storage (save, date ordering, delete,
+ * math, saved-run comparison (overlay two saved runs on one chart),
+ * SAE J1349 corrected saved-run comparison (both runs corrected
+ * before overlaying — recorded weather preferred, entered at
+ * compare time as override, missing weather compares raw labeled
+ * UNCORRECTED, same-conditions identity), run-history storage (save, date ordering, delete,
  * chart series and gains, 50-run cap), loading a saved run back into
  * the form (round-trip, stock fallback for unknown or wrong-family
  * parts, bad-record and bad-number handling), and unsupported-family
@@ -36,7 +40,9 @@ const {
   DATA, estimate, compare, stockCombo, stockFalloff,
   saeCorrectionFactor, applySae, validateData, UnsupportedError,
   saeJ1349FactorFromWeather, correctHorsepower,
-  saturationVaporPressureKpa, dryAirPressureKpa
+  saturationVaporPressureKpa, dryAirPressureKpa,
+  normalizeWx, recordedWeather, scaleResult,
+  resolveCompareWeather, correctSavedRun, compareSavedRunsCorrected
 } = dyno;
 
 let passed = 0;
@@ -576,9 +582,9 @@ test("handoff wiring: history rows offer Send, the panel asks, send stays blocke
   assert.ok(appjs.includes("Dyno_Handoff.buildUrl"), "send goes through Dyno_Handoff.buildUrl");
   assert.ok(appjs.includes("window.location.href"), "send opens the build-sheets link");
 });
-test("sw.js precaches handoff.js at cache v16", () => {
+test("sw.js precaches handoff.js at cache v17", () => {
   const sw = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
-  assert.ok(sw.includes("garage-dyno-v16"), "cache version bumped to v16");
+  assert.ok(sw.includes("garage-dyno-v17"), "cache version bumped to v17");
   assert.ok(sw.includes("handoff.js"), "handoff.js is precached for offline use");
   assert.ok(sw.includes("sw-update.js"), "sw-update.js is precached for offline use");
 });
@@ -650,7 +656,7 @@ test("saved-run comparison wiring: History tab picks two runs and overlays them"
   assert.ok(appjs.includes('id="saved-compare-b"'), "run B picker exists");
   assert.ok(appjs.includes('id="run-saved-compare"'), "compare button exists");
   assert.ok(appjs.includes('id="results-saved-compare"'), "results host exists");
-  assert.ok(appjs.includes("compareSavedRuns(recA, recB)"), "compare goes through compareSavedRuns");
+  assert.ok(appjs.includes("compareSavedRunsCorrected(recA, readSavedWx("), "compare goes through compareSavedRunsCorrected");
   assert.ok(appjs.includes("Compare two saved runs"), "the card is headed Compare two saved runs");
   assert.ok(appjs.includes("Save at least two runs to compare them"),
     "fewer than two runs explains itself instead of a dead button");
@@ -659,6 +665,222 @@ test("saved-run comparison wiring: History tab picks two runs and overlays them"
     "run A draws solid purple HP / chrome TQ like the A / B tab");
   assert.ok(appjs.includes('["B", rb, "#9d6bff", "#9a9aa6", true]'),
     "run B draws dashed like the A / B tab");
+});
+
+/* ---------------- saved-run comparison, SAE J1349 corrected (v17) ---- */
+/* Both runs are corrected to the standard day before overlaying,
+ * through the same correctHorsepower() the weather card uses.
+ * Weather comes from the run record (captured from the weather
+ * card at save time) or is entered at compare time; a run with
+ * no weather anywhere overlays as saved, labeled UNCORRECTED. */
+function wxRun(combo, tempF, altFt, wx, savedAt) {
+  return dyno.makeRunRecord(combo, estimate(combo),
+    savedAt || "2026-11-25T12:00:00.000Z", tempF, altFt, wx);
+}
+var WX_WORKED = { tempF: 85, pressureInHg: 29.5223, relHumidityPct: 40 }; // v16 worked example
+var WX_REFERENCE = { tempF: 77, pressureInHg: 29.235, relHumidityPct: 0 }; // the standard day itself
+
+test("makeRunRecord stores complete weather, null when absent", () => {
+  const combo = stockCombo("evo-1340");
+  const r = estimate(combo);
+  const withWx = dyno.makeRunRecord(combo, r, "2026-11-25T12:00:00.000Z", 77, 640, WX_WORKED);
+  assert.deepEqual(withWx.wx, WX_WORKED);
+  assert.equal(withWx.tempF, 77);
+  assert.equal(withWx.altFt, 640);
+  const withoutWx = dyno.makeRunRecord(combo, r, "2026-11-25T12:00:00.000Z", 77, 0);
+  assert.equal(withoutWx.wx, null);
+  /* A pre-v17 record has no wx key at all — still a valid record. */
+  const old = dyno.makeRunRecord(combo, r, "2026-11-19T12:00:00.000Z");
+  delete old.wx;
+  assert.ok(dyno.historyValidRecord(old), "old records without wx stay valid");
+  assert.equal(recordedWeather(old), null);
+});
+test("makeRunRecord refuses partial or out-of-range weather, naming the field", () => {
+  const combo = stockCombo("evo-1340");
+  const r = estimate(combo);
+  assert.throws(() => dyno.makeRunRecord(combo, r, "2026-11-25T12:00:00.000Z", 77, 0,
+    { tempF: 85, pressureInHg: 29.5223 }), /Relative humidity is missing/);
+  assert.throws(() => dyno.makeRunRecord(combo, r, "2026-11-25T12:00:00.000Z", 77, 0,
+    { tempF: 85 }), /Barometric pressure.*missing|Relative humidity.*missing/);
+  assert.throws(() => dyno.makeRunRecord(combo, r, "2026-11-25T12:00:00.000Z", 77, 0,
+    { tempF: 200, pressureInHg: 29.92, relHumidityPct: 40 }), /between -20 and 130/);
+  assert.throws(() => dyno.makeRunRecord(combo, r, "2026-11-25T12:00:00.000Z", 77, 0,
+    { tempF: 85, pressureInHg: 10, relHumidityPct: 40 }), /between 20 and 32 inHg/);
+  assert.throws(() => dyno.makeRunRecord(combo, r, "2026-11-25T12:00:00.000Z", 77, 0,
+    { tempF: 85, pressureInHg: 29.92, relHumidityPct: 101 }), /between 0 and 100%/);
+  /* All three blank is not partial — it is "no weather". */
+  assert.equal(normalizeWx({ tempF: null, pressureInHg: undefined, relHumidityPct: "" }), null);
+  assert.equal(normalizeWx(null), null);
+  assert.equal(normalizeWx(undefined), null);
+});
+test("recordedWeather returns the recorded weather, null for old runs", () => {
+  const combo = stockCombo("evo-1340");
+  const r = estimate(combo);
+  const rec = dyno.makeRunRecord(combo, r, "2026-11-25T12:00:00.000Z", 77, 0, WX_WORKED);
+  assert.deepEqual(recordedWeather(rec), WX_WORKED);
+  const plain = dyno.makeRunRecord(combo, r, "2026-11-19T12:00:00.000Z");
+  assert.equal(recordedWeather(plain), null);
+  assert.equal(recordedWeather(null), null);
+  /* A stored record with half a wx is invalid, not half-corrected. */
+  const broken = dyno.makeRunRecord(combo, r, "2026-11-25T12:00:00.000Z");
+  broken.wx = { tempF: 85, pressureInHg: 29.5223 };
+  assert.equal(dyno.historyValidRecord(broken), false);
+  assert.equal(recordedWeather(broken), null);
+});
+test("scaleResult scales peaks and curve, keeps hp == tq x rpm / 5252", () => {
+  const r = estimate(stockCombo("evo-1340"));
+  const scaled = scaleResult(r, 1.017);
+  assert.ok(Math.abs(scaled.peak_hp - r.peak_hp * 1.017) < 0.15, scaled.peak_hp);
+  assert.ok(Math.abs(scaled.peak_tq - r.peak_tq * 1.017) < 0.15, scaled.peak_tq);
+  assert.equal(scaled.redline, r.redline);
+  assert.equal(scaled.peak_hp_rpm, r.peak_hp_rpm);
+  assert.equal(scaled.peak_tq_rpm, r.peak_tq_rpm);
+  assert.equal(scaled.curve.length, r.curve.length);
+  for (const [rpm, tq, hp] of scaled.curve) {
+    assert.ok(Math.abs(hp - tq * rpm / 5252.0) <= 0.15, rpm);
+  }
+  assert.equal(r.peak_hp, estimate(stockCombo("evo-1340")).peak_hp, "scaling must not mutate the input");
+});
+test("corrected compare: v16 worked example, factor 1.017", () => {
+  // Same weather inputs as the v16 worked example (14.5 psi =
+  // 29.5223 inHg, 85 F, 40% RH -> CF 1.017; 100 observed hp ->
+  // 101.7 corrected — pinned by the correctHorsepower test above).
+  // The run is saved at 77 F / 640 ft, where the Conditions factor
+  // is ~1.0, so observed power is the saved peak itself.
+  const a = wxRun(stockCombo("evo-1340"), 77, 640, WX_WORKED);
+  const b = wxRun(Object.assign({}, stockCombo("evo-1340"), { carb: "hsr48", exhaust: "two-into-1" }),
+    77, 640, WX_WORKED, "2026-11-25T13:00:00.000Z");
+  const res = compareSavedRunsCorrected(a, null, b, null);
+  assert.equal(res.a.corrected, true);
+  assert.equal(res.b.corrected, true);
+  assert.equal(res.a.factor, 1.017);
+  assert.equal(res.b.factor, 1.017);
+  assert.ok(Math.abs(res.a.overlay.peak_hp - res.a.observed.peak_hp * 1.017) < 0.2,
+    res.a.overlay.peak_hp + " vs " + res.a.observed.peak_hp * 1.017);
+  assert.ok(res.a.overlay.peak_hp > res.a.observed.peak_hp, "hot thin air corrects upward");
+  assert.ok(res.a.observed.peak_hp > 0 && res.a.observed.peak_tq > 0);
+  assert.ok(res.a.overlay.curve.length > 10 && res.b.overlay.curve.length > 10);
+  assert.ok(res.diff.hp > 0, "HSR48 + 2-into-1 still gains after correction");
+  assert.ok(res.a.status.includes("Corrected to SAE J1349 (CF 1.017)"), res.a.status);
+  assert.ok(res.a.status.includes("observed"), "status shows the uncorrected value too");
+  assert.ok(res.a.status.includes("85"), "status shows the weather used");
+});
+test("corrected compare: missing weather compares raw, labeled UNCORRECTED", () => {
+  const [a, b] = savedPair(); // pre-v17 shape: no wx anywhere
+  const res = compareSavedRunsCorrected(a, null, b, null);
+  assert.equal(res.a.corrected, false);
+  assert.equal(res.b.corrected, false);
+  assert.equal(res.a.factor, null);
+  assert.equal(res.b.factor, null);
+  assert.equal(res.a.weather, null);
+  /* Raw means as saved: the overlay peaks are the saved peaks. */
+  assert.ok(Math.abs(res.a.overlay.peak_hp - a.peak_hp) < 0.1);
+  assert.ok(Math.abs(res.b.overlay.peak_hp - b.peak_hp) < 0.1);
+  assert.ok(res.a.status.includes("UNCORRECTED"), res.a.status);
+  assert.ok(res.a.status.includes("no weather"), res.a.status);
+  assert.ok(res.a.status.includes("shown as saved"), res.a.status);
+  assert.ok(typeof res.diff.hp === "number", "the pair still diffs");
+});
+test("corrected compare: mixed footing — one corrected, one raw", () => {
+  const a = wxRun(stockCombo("evo-1340"), 77, 640, WX_WORKED);
+  const b = wxRun(Object.assign({}, stockCombo("evo-1340"), { carb: "hsr48" }),
+    77, 640, null, "2026-11-25T13:00:00.000Z");
+  const res = compareSavedRunsCorrected(a, null, b, null);
+  assert.equal(res.a.corrected, true);
+  assert.equal(res.a.factor, 1.017);
+  assert.equal(res.b.corrected, false);
+  assert.equal(res.b.factor, null);
+  assert.ok(res.b.status.includes("UNCORRECTED"));
+});
+test("corrected compare: same conditions change nothing meaningful", () => {
+  // Reference day on both runs: CF 1.000, corrected == observed.
+  const a = wxRun(stockCombo("evo-1340"), 77, 640, WX_REFERENCE);
+  const b = wxRun(Object.assign({}, stockCombo("evo-1340"), { carb: "hsr48", exhaust: "two-into-1" }),
+    77, 640, WX_REFERENCE, "2026-11-25T13:00:00.000Z");
+  const res = compareSavedRunsCorrected(a, null, b, null);
+  assert.equal(res.a.factor, 1);
+  assert.equal(res.b.factor, 1);
+  assert.equal(res.a.overlay.peak_hp, res.a.observed.peak_hp);
+  assert.equal(res.b.overlay.peak_hp, res.b.observed.peak_hp);
+  /* Same non-reference weather on both runs: both scale by the
+   * same factor, so the comparison itself is unchanged — the
+   * corrected delta % equals the observed delta %. */
+  const c = wxRun(stockCombo("evo-1340"), 77, 640, WX_WORKED);
+  const d = wxRun(Object.assign({}, stockCombo("evo-1340"), { carb: "hsr48", exhaust: "two-into-1" }),
+    77, 640, WX_WORKED, "2026-11-25T13:00:00.000Z");
+  const res2 = compareSavedRunsCorrected(c, null, d, null);
+  const obsPct = 100.0 * (res2.b.observed.peak_hp - res2.a.observed.peak_hp) / res2.a.observed.peak_hp;
+  assert.ok(Math.abs(res2.diff.hp_pct - obsPct) < 0.1,
+    res2.diff.hp_pct + " vs observed " + obsPct);
+});
+test("corrected compare: entered weather wins over recorded; partial refuses", () => {
+  const a = wxRun(stockCombo("evo-1340"), 77, 640, WX_WORKED);
+  const b = wxRun(Object.assign({}, stockCombo("evo-1340"), { carb: "hsr48" }),
+    77, 640, WX_WORKED, "2026-11-25T13:00:00.000Z");
+  /* Blank override falls back to the recorded weather. */
+  assert.deepEqual(resolveCompareWeather(a, null), WX_WORKED);
+  assert.deepEqual(resolveCompareWeather(a, { tempF: null, pressureInHg: "", relHumidityPct: undefined }), WX_WORKED);
+  /* A complete override replaces it: reference day -> CF 1.000. */
+  const res = compareSavedRunsCorrected(a, WX_REFERENCE, b, null);
+  assert.equal(res.a.factor, 1);
+  assert.equal(res.b.factor, 1.017);
+  assert.ok(res.a.status.includes("77 °F, 29.235 inHg"), res.a.status);
+  /* A half-filled override refuses, naming the missing field. */
+  assert.throws(() => compareSavedRunsCorrected(a,
+    { tempF: 85, pressureInHg: 29.5223, relHumidityPct: null }, b, null),
+    /Relative humidity is missing/);
+  assert.throws(() => resolveCompareWeather(a,
+    { tempF: 85, pressureInHg: null, relHumidityPct: 40 }),
+    /Barometric pressure is missing/);
+});
+test("corrected compare refuses the same run twice and missing runs", () => {
+  const [a, b] = savedPair();
+  assert.throws(() => compareSavedRunsCorrected(a, null, a, null), /two different runs/);
+  assert.throws(() => compareSavedRunsCorrected(null, null, b, null), /pick two saved runs/);
+  assert.throws(() => compareSavedRunsCorrected(a, null, null, null), /pick two saved runs/);
+  const broken = Object.assign({}, b);
+  broken.combo = { baseline: "nope" };
+  assert.throws(() => compareSavedRunsCorrected(a, null, broken, null), /no longer loadable/);
+});
+test("corrected compare flags weather outside the standard's valid range", () => {
+  const a = wxRun(stockCombo("evo-1340"), 77, 640,
+    { tempF: 110, pressureInHg: 29.92, relHumidityPct: 20 });
+  const b = wxRun(Object.assign({}, stockCombo("evo-1340"), { carb: "hsr48" }),
+    77, 640, WX_WORKED, "2026-11-25T13:00:00.000Z");
+  const res = compareSavedRunsCorrected(a, null, b, null);
+  assert.equal(res.a.outsideValidRange, true); // 110 F = 43 C, above 35 C
+  assert.equal(res.b.outsideValidRange, false);
+  assert.equal(res.a.corrected, true, "flagged, not refused");
+});
+test("corrected compare wiring: per-run weather inputs, CF shown, save records wx", () => {
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  const appjs = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
+  assert.ok(html.includes("corrected to SAE J1349 first"),
+    "History intro names the SAE correction");
+  assert.ok(html.includes("Saved-run comparison is SAE J1349 corrected"),
+    "About tab documents the corrected compare");
+  assert.ok(appjs.includes('id="saved-wx-a-temp"'), "run A temperature input exists");
+  assert.ok(appjs.includes('id="saved-wx-a-pressure"'), "run A pressure input exists");
+  assert.ok(appjs.includes('id="saved-wx-a-rh"'), "run A humidity input exists");
+  assert.ok(appjs.includes('id="saved-wx-b-temp"'), "run B temperature input exists");
+  assert.ok(appjs.includes('id="saved-wx-b-pressure"'), "run B pressure input exists");
+  assert.ok(appjs.includes('id="saved-wx-b-rh"'), "run B humidity input exists");
+  assert.ok(appjs.includes("compareSavedRunsCorrected(recA, readSavedWx("),
+    "compare goes through compareSavedRunsCorrected with entered weather");
+  assert.ok(appjs.includes("recordedWeather(rec)"),
+    "weather notes read the recorded weather");
+  assert.ok(appjs.includes("No weather recorded with this run"),
+    "a run with no weather says so in the card");
+  assert.ok(appjs.includes("Correction factor (SAE J1349)"),
+    "the peaks table shows the correction factor");
+  assert.ok(appjs.includes("(uncorrected)"),
+    "uncorrected peaks are labeled where they appear");
+  assert.ok(appjs.includes("Mixed footing"),
+    "a mixed-footing compare warns the difference mixes footings");
+  assert.ok(appjs.includes("lastRun.altFt, wx"),
+    "save passes the weather-card weather into the run record");
+  assert.ok(appjs.includes("No weather recorded — the weather card was half-filled"),
+    "a half-filled weather card records no weather and says so");
 });
 
 test("sent envelope passes the real build-sheets receiver end to end", () => {

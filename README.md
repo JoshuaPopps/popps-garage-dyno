@@ -146,6 +146,18 @@ Or build a Stage 1 Evo by hand — 1340, HSR42, Andrews EV27,
    dry-air pressure 90–105 kPa and inlet 15–35°C — outside that the
    dyno flags the result instead of silently correcting. Naturally
    aspirated spark-ignition, wide-open throttle only.
+7. **Saved-run comparison is SAE J1349 corrected** — before two
+   saved runs are overlaid, each is corrected to the standard day
+   with the same formula. The weather comes from the dyno-room
+   conditions recorded with the run (fill in the weather card
+   before saving), or from weather entered at compare time. The
+   chain runs through the run's recorded Conditions first: the
+   estimate is standard-day power, so dividing by the Conditions
+   factor recovers the power in the air it was run in (observed),
+   and the station weather then corrects that to the standard day.
+   A run with no weather recorded and none entered compares raw —
+   shown as saved, labeled UNCORRECTED — never silently corrected
+   with invented conditions.
 
 ## On specs: real numbers or nothing
 

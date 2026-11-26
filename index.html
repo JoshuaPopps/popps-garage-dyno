@@ -216,7 +216,11 @@
     power gain shows as the build progresses. Tap <strong>Load</strong>
     on any run to put its combo back on the Dyno tab, tweak it, and
     run it again. Once two runs are saved, pick any two below to
-    overlay their horsepower and torque curves on one chart.
+    overlay their horsepower and torque curves on one chart — each
+    run is corrected to SAE J1349 first, using the dyno-room weather
+    recorded with it (fill in the weather card before saving) or
+    weather you enter at compare time. A run with no weather
+    anywhere compares raw and says so.
     Runs stay on this device only.</p>
     <div id="send-panel"></div>
     <div id="history-content"></div>
@@ -278,6 +282,19 @@
         the reverse direction from the Conditions fieldset above it,
         which starts from corrected power and shows what the motor
         makes in real air.</li>
+        <li><strong>Saved-run comparison is SAE J1349 corrected</strong>
+        — before two saved runs are overlaid, each is corrected to
+        the standard day with the same formula above. The weather
+        comes from the dyno-room conditions recorded with the run
+        (fill in the weather card before saving a run), or from
+        weather entered at compare time. The chain runs through the
+        run's recorded Conditions first: the estimate is standard-day
+        power, so dividing by the Conditions factor recovers the
+        power in the air it was run in (observed), and the station
+        weather then corrects that to the standard day. A run with
+        no weather recorded and none entered compares raw — shown
+        as saved, labeled UNCORRECTED — never silently corrected
+        with invented conditions.</li>
       </ol>
       <h3>What it isn't</h3>
       <ul>

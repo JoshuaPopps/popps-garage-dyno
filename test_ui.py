@@ -171,6 +171,48 @@ def main():
                 "no saved-run compare chart"
             lines = page.query_selector_all("#results-saved-compare svg.chart polyline")
             assert len(lines) == 4, "overlay needs 4 curves (HP+TQ x 2 runs), got %d" % len(lines)
+            # No weather anywhere on these two runs: both compare raw,
+            # labeled UNCORRECTED, never silently corrected.
+            assert "uncorrected" in stext.lower(), \
+                "weather-less runs must be labeled uncorrected: %r" % stext[:300]
+            # 9d. SAE J1349 corrected compare: enter the v16 worked-example
+            # weather for both runs (85 F, 29.5223 inHg, 40% RH -> CF 1.017).
+            page.fill("#saved-wx-a-temp", "85")
+            page.fill("#saved-wx-a-pressure", "29.5223")
+            page.fill("#saved-wx-a-rh", "40")
+            page.fill("#saved-wx-b-temp", "85")
+            page.fill("#saved-wx-b-pressure", "29.5223")
+            page.fill("#saved-wx-b-rh", "40")
+            page.click("#run-saved-compare")
+            page.wait_for_timeout(500)
+            stext = page.inner_text("#results-saved-compare")
+            assert "1.017" in stext, "correction factor should be 1.017: %r" % stext[:300]
+            assert "SAE J1349" in stext, "corrected compare must name the standard"
+            assert "Corrected to SAE J1349 (CF 1.017)" in stext, \
+                "status must show the correction: %r" % stext[:300]
+            assert "Correction factor" in stext, "peaks table must show the factor"
+            assert "UNCORRECTED" not in stext, \
+                "both runs corrected, nothing uncorrected: %r" % stext[:300]
+            assert "observed" in stext.lower(), \
+                "status must show the uncorrected value too: %r" % stext[:300]
+            # Mixed footing: clear run B's weather -> B compares raw,
+            # labeled UNCORRECTED, with a mixed-footing warning.
+            page.fill("#saved-wx-b-temp", "")
+            page.fill("#saved-wx-b-pressure", "")
+            page.fill("#saved-wx-b-rh", "")
+            page.click("#run-saved-compare")
+            page.wait_for_timeout(500)
+            stext = page.inner_text("#results-saved-compare")
+            assert "UNCORRECTED" in stext, "run B must be labeled uncorrected"
+            assert "Mixed footing" in stext, "mixed footing must warn"
+            assert "1.017" in stext, "run A should still show its factor"
+            # Half-filled weather refuses, naming the missing field.
+            page.fill("#saved-wx-b-temp", "85")
+            page.fill("#saved-wx-b-pressure", "")
+            page.click("#run-saved-compare")
+            page.wait_for_selector("#results-saved-compare .warn", timeout=10000)
+            assert "Barometric pressure, Relative humidity are missing" in page.inner_text("#results-saved-compare"), \
+                "partial weather must refuse naming the fields"
             # 9c. Load: newest run (HSR48) back onto the Dyno tab.
             page.click("#history-content button[data-load-run]")
             page.wait_for_selector("#view-dyno.active", timeout=10000)
@@ -234,6 +276,9 @@ def main():
     print("UI test passed: presets, run, SAE, compare, catalog, about, "
           "cam filtering, history (save two runs, chart, saved-run "
           "comparison overlay, load one back onto the Dyno tab, delete), "
+          "SAE J1349 corrected saved-run compare (worked-example weather "
+          "CF 1.017 on both runs, raw UNCORRECTED label with no weather, "
+          "mixed-footing warning, half-filled weather refusal), "
           "weather correction (SAE J1349 worked example 101.7 hp at "
           "CF 1.017, missing-pressure refusal, use-this-run) — "
           "no page errors, no failed requests.")

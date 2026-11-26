@@ -416,3 +416,76 @@ invented numbers:
   Nothing else in the app changed; diagnostics, bike log, build
   sheets, carb, timing, speedo, and landing untouched, nothing
   pushed to GitHub.
+
+## Dyno compare + SAE correction (2026-11-25) — v17 (staging)
+
+- **The saved-run compare now corrects BOTH runs to SAE J1349
+  before overlaying them** (`compareSavedRunsCorrected` in
+  `dyno.js`), reusing the v16 `correctHorsepower()` and its formula
+  verbatim — CF = 1.18 × (99 / Pd) × √((T + 273) / 298) − 0.18, no
+  change to the SAE correction card itself. The peaks table shows
+  each run's corrected peak HP and torque with the correction
+  factor in its own row; each run's status line shows its observed
+  (uncorrected) HP alongside the corrected HP, and an uncorrected
+  run's peaks carry an "(uncorrected)" label in the table.
+- **Weather route: recorded with the run first, entered at compare
+  time second.** A saved run now carries an optional `wx` field
+  (`{ tempF, pressureInHg, relHumidityPct }` — station pressure),
+  captured at save time when the weather-correction card is fully
+  filled in. At compare time each run has three weather inputs;
+  blank means "use what was recorded with the run", all three
+  filled corrects with different weather (override wins). The
+  History card shows what was recorded with each picked run
+  ("Recorded with this run: … — leave blank to use it") or that
+  none was recorded. Recorded was chosen as the default because it
+  is the air the run was made in; entered-at-compare-time covers
+  pre-v17 runs and weather noted down later.
+- **The correction chain is honest about the two pressure sources.**
+  The estimate IS standard-day power, so the chain runs backwards
+  first: the run's recorded Conditions (tempF/altFt) give the factor
+  the Dyno tab already uses, and dividing by it recovers the power
+  in the air the run was made in (observed). That observed power is
+  then corrected with the station weather. When the station weather
+  matches the recorded Conditions air, the chain round-trips to the
+  saved peak; when it differs, the corrected peak moves
+  accordingly. The Conditions step reuses the existing approximation
+  (pressure from altitude, humidity assumed 0); the station-weather
+  step is the precise one. Both steps are documented in the code,
+  the About tab, and the README.
+- **Missing weather compares raw, labeled UNCORRECTED — never
+  silently corrected with invented conditions.** A run with no
+  recorded weather and none entered overlays as saved (its
+  standard-day estimate, so the numbers match the History table),
+  its peaks carry "(uncorrected)", and its status line reads
+  "UNCORRECTED — no weather recorded with this run and none entered
+  at compare time; shown as saved (standard-day estimate)". A
+  half-filled weather set — at save time or at compare time —
+  refuses (or records no weather at save time, with a note saying
+  so), naming the missing field. A mixed pair (one corrected, one
+  raw) draws a "Mixed footing" warning that the difference mixes a
+  corrected number with an uncorrected one. Weather outside the
+  standard's valid range is flagged, not refused, same as the card.
+- **Tests:** 12 new engine tests — `node test.js` now 82/82 (was
+  70/70): run records store complete weather / null when absent and
+  old records without `wx` stay valid, partial and out-of-range
+  weather refuse naming the field, `scaleResult` scales peaks and
+  curve while keeping hp == tq × rpm / 5252, the v16 worked example
+  through the compare (85 °F, 29.5223 inHg, 40% RH → CF 1.017,
+  corrected = observed × 1.017; the 100 hp → 101.7 hp anchor stays
+  pinned by the existing `correctHorsepower` test), missing weather
+  compares raw with saved peaks and the UNCORRECTED label, mixed
+  footing (one corrected, one raw), same-conditions identity
+  (reference day → CF 1.000, corrected == observed; identical
+  non-reference weather on both runs leaves the corrected delta %
+  equal to the observed delta %), override-wins-over-recorded plus
+  partial-override refusal, same-run/missing/unloadable refusals,
+  the out-of-range flag, and a wiring check (per-run weather inputs,
+  CF row, uncorrected labels, mixed-footing warning, save records
+  wx). The UI test gains step 9d (worked-example weather on both
+  runs → CF 1.017 in the real browser, raw UNCORRECTED label with no
+  weather, mixed-footing warning, half-filled refusal) and still
+  passes with zero page errors and zero failed requests.
+- Cache bumped v16 → v17 so installed copies pick up the new card.
+  Nothing else in the app changed; diagnostics, bike log, build
+  sheets, carb, timing, speedo, and landing untouched, nothing
+  pushed to GitHub.
