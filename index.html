@@ -113,6 +113,42 @@
     <noscript><div class="warn">This tool needs JavaScript — it runs
     entirely on your device, with no server and no network.</div></noscript>
     <div id="results-a"></div>
+
+    <div class="card" id="wx-card">
+      <h3 style="margin-top:0">Weather correction — SAE J1349</h3>
+      <p class="muted">Got a real dyno sheet? Enter the horsepower it
+      measured and the weather in the dyno room, and this corrects it
+      to the SAE J1349 standard day — 77°F, 99 kPa (29.235 inHg) dry
+      air, 0% humidity — so pulls from different days compare fairly.
+      Use <strong>station (absolute) pressure</strong> from the
+      dyno-room barometer, not the sea-level-adjusted figure from a
+      weather report. All four fields are needed — a correction from
+      half a weather station is worse than none, so a missing field
+      refuses instead of guessing.</p>
+      <div class="grid2">
+        <label>Observed (uncorrected) HP
+          <input type="number" id="wx-hp" min="1" max="2000" step="0.1" inputmode="decimal">
+        </label>
+        <label>Temperature (°F)
+          <input type="number" id="wx-temp" value="77" min="-20" max="130" step="1" inputmode="numeric">
+        </label>
+        <label>Barometric pressure (inHg)
+          <input type="number" id="wx-pressure" min="20" max="32" step="0.01" inputmode="decimal" placeholder="e.g. 28.85">
+        </label>
+        <label>Relative humidity (%)
+          <input type="number" id="wx-rh" value="0" min="0" max="100" step="1" inputmode="numeric">
+        </label>
+      </div>
+      <button type="button" class="big" id="wx-run">Correct it (SAE J1349)</button>
+      <button type="button" class="secondary" id="wx-use-run">Use this run's peak HP</button>
+      <div id="wx-results"></div>
+      <p class="muted">CF = 1.18 × (99 / Pd) × √((T + 273) / 298) − 0.18,
+      Pd = dry-air pressure in kPa, T in °C. Corrected HP = observed
+      HP × CF. Source: SAE J1349 (Rev JAN2011) §5.6.1, Table 2.
+      Naturally aspirated spark-ignition engines at wide-open
+      throttle only — do not correct a boosted engine for barometric
+      pressure (§5.5.2).</p>
+    </div>
   </section>
 
   <!-- ============ COMPARE ============ -->
@@ -179,7 +215,9 @@
     numbers — peak horsepower and torque across saved runs, so the
     power gain shows as the build progresses. Tap <strong>Load</strong>
     on any run to put its combo back on the Dyno tab, tweak it, and
-    run it again. Runs stay on this device only.</p>
+    run it again. Once two runs are saved, pick any two below to
+    overlay their horsepower and torque curves on one chart.
+    Runs stay on this device only.</p>
     <div id="send-panel"></div>
     <div id="history-content"></div>
   </section>
@@ -223,6 +261,23 @@
         power to what the motor makes in real air (temperature and
         altitude). Phoenix summer heat costs real power — the dyno
         shows how much.</li>
+        <li><strong>Weather correction (SAE J1349)</strong> — the card
+        under the Dyno results takes a measured horsepower and the
+        dyno-room weather (temperature, station barometric pressure,
+        relative humidity) and corrects it to the standard day: 77°F
+        (25°C), 99 kPa (29.235 inHg) dry air, 0% humidity. CF = 1.18 ×
+        (99 / Pd) × √((T + 273) / 298) − 0.18, Pd = dry-air pressure
+        in kPa (barometric minus vapor pressure), T in °C; corrected
+        HP = observed HP × CF. Per SAE J1349 (Rev JAN2011) §5.6.1
+        Eq. 3/6/7 and Table 2 — the 1.18 / −0.18 is the assumed 85%
+        mechanical efficiency (§3.7). The standard's own validity
+        range is 90–105 kPa dry air and 15–35°C; conditions outside
+        it are flagged, not silently corrected. Naturally aspirated
+        spark-ignition, wide-open throttle only; boosted engines must
+        not be corrected for barometric pressure (§5.5.2). This is
+        the reverse direction from the Conditions fieldset above it,
+        which starts from corrected power and shows what the motor
+        makes in real air.</li>
       </ol>
       <h3>What it isn't</h3>
       <ul>

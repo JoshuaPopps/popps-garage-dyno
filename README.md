@@ -27,7 +27,12 @@ combos before spending money, not for bragging rights.
   bikes (1995 Fat Boy, 1990 Softail, 1947 Knucklehead). Results show
   peak HP and torque with rpm, the full HP/torque curves as a chart,
   the curve table every 100 rpm, what each mod contributed, and what
-  the motor makes in the air you set (temperature + altitude).
+  the motor makes in the air you set (temperature + altitude). A
+  weather-correction card under the results takes a measured
+  horsepower plus the dyno-room weather (temperature, station
+  barometric pressure, relative humidity) and shows observed HP
+  alongside SAE J1349 corrected HP, with the conditions used — so a
+  real dyno sheet from a hot day compares fairly to a cool-day pull.
 - **Compare tab** — combo A (whatever is on the Dyno tab) versus a
   combo B you build here: same baseline with a different cam, stock
   pipes versus 2-into-1, whatever you want to settle. Dual curves and
@@ -38,7 +43,11 @@ combos before spending money, not for bragging rights.
   combo (baseline, carb, cam, exhaust, displacement) and its date;
   tap **Load** on any run to put its combo back on the Dyno tab,
   tweak it, and run it again — loading never edits or deletes the
-  saved run. Any run can be deleted. Runs live on this device only
+  saved run. Any run can be deleted. Once two runs are saved, pick
+  any two below the list to overlay their horsepower and torque
+  curves on one chart, with each run's peaks and the difference —
+  same drawing as the Compare tab, but from runs you already saved.
+  Runs live on this device only
   (localStorage, 50 most recent) — nothing is uploaded anywhere, and
   every saved run stays labeled ESTIMATE.
 - **Catalog tab** — every baseline, carb, and cam in the dyno with its
@@ -71,7 +80,7 @@ download and nothing to fetch from the network.
 To test after editing the engine:
 
 ```bash
-node test.js            # 41 engine tests, no dependencies
+node test.js            # 70 engine tests, no dependencies
 python3 test_ui.py      # real-browser UI test (Playwright, see TESTING.md)
 ```
 
@@ -125,6 +134,18 @@ Or build a Stage 1 Evo by hand — 1340, HSR42, Andrews EV27,
    motor makes in real air. SAE reference is 77°F and 29.234 inHg dry
    air (99 kPa) — slightly thinner than sea-level standard pressure,
    so a 77°F sea-level day corrects to 0.973, not 1.000.
+6. **Weather correction (SAE J1349)** — the reverse direction, for a
+   measured horsepower: enter the observed HP and the dyno-room
+   weather (temperature, station barometric pressure, relative
+   humidity) and the dyno shows observed HP alongside corrected HP.
+   CF = 1.18 × (99 / Pd) × √((T + 273) / 298) − 0.18, Pd = dry-air
+   pressure in kPa, T in °C; corrected HP = observed HP × CF.
+   Reference: 77°F (25°C), 99 kPa dry air, 0% humidity. Per SAE
+   J1349 (Rev JAN2011) §5.6.1 Eq. 3/6/7 and Table 2; the 1.18 /
+   −0.18 is the assumed 85% mechanical efficiency (§3.7). Valid for
+   dry-air pressure 90–105 kPa and inlet 15–35°C — outside that the
+   dyno flags the result instead of silently correcting. Naturally
+   aspirated spark-ignition, wide-open throttle only.
 
 ## On specs: real numbers or nothing
 
@@ -191,7 +212,7 @@ rules it follows:
 | `index.html` | App shell (Dyno / Compare / History / Catalog / About) |
 | `dyno.js` | Engine + all catalogs (source of truth) |
 | `app.js` | UI — forms, charts, catalog tables, run history, wiring |
-| `test.js` | 41 engine tests — `node test.js` |
+| `test.js` | 70 engine tests — `node test.js` |
 | `test_ui.py` | Real-browser UI test (Playwright) — see TESTING.md |
 | `styles.css` | Shop-manual styling, big touch targets |
 | `sw.js` | Service worker — caches the app for offline use |
@@ -201,7 +222,7 @@ rules it follows:
 
 ## Testing
 
-See [TESTING.md](TESTING.md) for the full test log: 41 engine tests
+See [TESTING.md](TESTING.md) for the full test log: 70 engine tests
 (`node test.js`), a real-browser UI test that drives the
 actual app in headless Chromium (presets, run, compare, catalog,
 history, offline cache), and a static-server check that every asset serves.

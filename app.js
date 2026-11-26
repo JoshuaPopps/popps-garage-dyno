@@ -7,7 +7,7 @@
 /* global DATA, estimate, compare, stockCombo, validateData, UnsupportedError,
    HISTORY_MAX_RUNS, historyValidRecord, historyAdd, historyDelete,
    historyLoadableRun, historySorted, historyChartSeries, makeRunRecord,
-   Dyno_Handoff */
+   compareSavedRuns, correctHorsepower, Dyno_Handoff */
 
 function el(id) { return document.getElementById(id); }
 function val(id) { return el(id).value.trim(); }
@@ -315,7 +315,9 @@ function renderHistory() {
       "each saved run lands here with its combo and its numbers, and " +
       "the chart shows the power climbing as the build progresses. " +
       "Tap <strong>Load</strong> on any saved run to put its combo " +
-      "back on the Dyno tab, tweak it, and run it again.</p></div>");
+      "back on the Dyno tab, tweak it, and run it again. Once two " +
+      "runs are saved, you can also overlay any two of them on one " +
+      "chart below.</p></div>");
     host.innerHTML = html.join("");
     return;
   }
@@ -331,7 +333,7 @@ function renderHistory() {
       hpSign + f1(s.hpGainPct) + "%) / " + tqSign + f1(s.tqGain) + " ft-lb (" +
       tqSign + f1(s.tqGainPct) + "%)</strong> — estimates, not a dyno sheet.</p>");
   }
-  html.push("<table><tr><th>Date</th><th>Combo</th>" +
+  html.push('<table id="history-table"><tr><th>Date</th><th>Combo</th>' +
     '<th class="num">Peak HP</th><th class="num">Peak TQ</th><th></th></tr>');
   var sorted = historySorted(runs).slice().reverse(); /* newest first */
   for (var i = 0; i < sorted.length; i++) {
@@ -352,7 +354,41 @@ function renderHistory() {
     "Tap <strong>Send to Build Sheets</strong> on any run to add it as an " +
     "Idea mod on that bike's build sheet — you pick the bike first, " +
     "and Build Sheets asks you to confirm before it writes anything.</p>");
+  /* ---- compare two saved runs ---- */
+  html.push('<div class="card" id="saved-compare-card"><h3 style="margin-top:0">Compare two saved runs</h3>');
+  if (sorted.length < 2) {
+    html.push('<p class="muted">Save at least two runs to compare them — ' +
+      "pick any two and the dyno overlays their horsepower and torque " +
+      "curves on one chart, with each run's peaks.</p>");
+  } else {
+    html.push('<p class="muted">Pick any two saved runs — the dyno ' +
+      "re-runs their combos and overlays both horsepower and torque " +
+      "curves on one chart, with each run's peaks. Same as the A / B " +
+      "tab, but from runs you already saved.</p>");
+    /* Newest first; A defaults to the newest run, B to the next. */
+    function runOption(r, selected) {
+      var d = new Date(r.savedAt);
+      var date = d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+      return '<option value="' + esc(r.id) + '"' + (selected ? " selected" : "") + ">" +
+        esc(date) + " — " + esc(r.label) +
+        " — " + f1(r.peak_hp) + " hp / " + f1(r.peak_tq) + " ft-lb</option>";
+    }
+    var optsA = "", optsB = "";
+    for (var o = 0; o < sorted.length; o++) {
+      optsA += runOption(sorted[o], o === 0);
+      optsB += runOption(sorted[o], o === 1);
+    }
+    html.push('<div class="grid2">');
+    html.push('<label>Run A<select id="saved-compare-a">' + optsA + "</select></label>");
+    html.push('<label>Run B<select id="saved-compare-b">' + optsB + "</select></label>");
+    html.push("</div>");
+    html.push('<button type="button" class="big" id="run-saved-compare">Compare these runs</button>');
+    html.push('<div id="results-saved-compare"></div>');
+  }
+  html.push("</div>");
   host.innerHTML = html.join("");
+  var cmpBtn = el("run-saved-compare");
+  if (cmpBtn) cmpBtn.addEventListener("click", runSavedCompare);
 }
 
 /* Load a saved run back onto the Dyno tab: its combo — and the air
@@ -514,6 +550,10 @@ function runDyno() {
   var altFt = num("a-alt", 0);
   el("results-a").innerHTML = resultHtml(r, tempF, altFt, r.family + " — " + r.variant);
   lastRun = { combo: readCombo("a"), result: r, tempF: tempF, altFt: altFt };
+  /* The weather-correction card takes this run's peak HP as its
+   * observed HP — but only when the box is empty, never overwriting
+   * a real dyno-sheet number the user typed in. */
+  if (!val("wx-hp")) el("wx-hp").value = String(r.peak_hp);
   var row = document.createElement("div");
   row.innerHTML = '<button type="button" class="secondary" id="save-run">Save this run to history</button> ' +
     '<span class="muted" id="save-run-note"></span>';
@@ -580,6 +620,121 @@ function runCompare() {
   html.push('<p class="muted">A: ' + esc(ra.family) + " — " + esc(ra.variant) +
     ". B: " + esc(rb.family) + " — " + esc(rb.variant) + ".</p>");
   el("results-compare").innerHTML = html.join("");
+}
+
+/* Compare two saved runs: overlay their HP and torque curves on one
+ * chart, same drawing code as the A / B tab (solid purple/chrome for
+ * A, dashed for B). The curves are re-estimated from the saved
+ * combos, so they match the saved peaks; the table shows each run's
+ * peaks and the difference. Picking the same run twice is refused
+ * by compareSavedRuns. */
+function runSavedCompare() {
+  var host = el("results-saved-compare");
+  if (!host) return;
+  var runs = loadRuns();
+  var aId = val("saved-compare-a"), bId = val("saved-compare-b");
+  var recA = null, recB = null;
+  for (var i = 0; i < runs.length; i++) {
+    if (runs[i].id === aId) recA = runs[i];
+    if (runs[i].id === bId) recB = runs[i];
+  }
+  var ra, rb, d;
+  try {
+    var res = compareSavedRuns(recA, recB);
+    ra = res[0]; rb = res[1]; d = res[2];
+  } catch (e) {
+    host.innerHTML = '<div class="warn">' + esc(e.message) + "</div>";
+    return;
+  }
+  function runDate(r) {
+    return new Date(r.savedAt).toLocaleDateString("en-US",
+      { month: "short", day: "numeric", year: "numeric" });
+  }
+  var html = [];
+  html.push('<div class="estimate-banner">ESTIMATE — crank figures, not a dyno sheet.</div>');
+  html.push(chartSvg([
+    ["A", ra, "#c4a6ff", "#ededf2", false],
+    ["B", rb, "#9d6bff", "#9a9aa6", true]
+  ]));
+  html.push('<p class="chart-legend"><span><span class="swatch" style="background:#c4a6ff"></span>' +
+    'A — horsepower</span><span><span class="swatch" style="background:#ededf2"></span>' +
+    'A — torque</span><span><span class="swatch" style="background:#9d6bff"></span>' +
+    'B — horsepower</span><span><span class="swatch" style="background:#9a9aa6"></span>' +
+    "B — torque</span></p>");
+  html.push("<p><strong>A:</strong> " + esc(recA.label) + " (" + esc(runDate(recA)) + ")<br>" +
+    "<strong>B:</strong> " + esc(recB.label) + " (" + esc(runDate(recB)) + ")</p>");
+  html.push('<table><tr><th></th><th class="num">Run A</th><th class="num">Run B</th>' +
+    '<th class="num">Difference</th></tr>');
+  function fmtDiff(v, pct) {
+    return (v >= 0 ? "+" : "") + f1(v) + " (" + (pct >= 0 ? "+" : "") + f1(pct) + "%)";
+  }
+  var rows = [
+    ["Peak HP", f1(ra.peak_hp) + " @ " + ra.peak_hp_rpm + " rpm",
+      f1(rb.peak_hp) + " @ " + rb.peak_hp_rpm + " rpm", fmtDiff(d.hp, d.hp_pct)],
+    ["Peak torque", f1(ra.peak_tq) + " @ " + ra.peak_tq_rpm + " rpm",
+      f1(rb.peak_tq) + " @ " + rb.peak_tq_rpm + " rpm", fmtDiff(d.tq, d.tq_pct)],
+    ["Redline", ra.redline + " rpm", rb.redline + " rpm",
+      (rb.redline - ra.redline >= 0 ? "+" : "") + (rb.redline - ra.redline)]
+  ];
+  for (const [label, a, b, diff] of rows) {
+    var cls = diff.charAt(0) === "+" ? "delta-pos" : (diff.charAt(0) === "-" ? "delta-neg" : "");
+    html.push('<tr class="' + cls + '"><td>' + label + '</td><td class="num">' + a +
+      '</td><td class="num">' + b + '</td><td class="num">' + diff + "</td></tr>");
+  }
+  html.push("</table>");
+  html.push('<p class="muted">Curves are re-estimated from the saved ' +
+    "combos, so they match the saved peaks — the runs themselves are " +
+    "never edited. Both are estimates, not dyno sheets.</p>");
+  host.innerHTML = html.join("");
+}
+
+/* ---------------- weather correction (SAE J1349) ---------------- */
+
+/* The card under the Dyno results: a measured horsepower plus the
+ * dyno-room weather (temperature, station barometric pressure,
+ * relative humidity) -> observed HP alongside SAE J1349 corrected
+ * HP, with the conditions used. Same table shape as the A / B
+ * compare results. A missing field refuses with the engine's
+ * message naming it — the card never guesses a weather input. */
+function runWeatherCorrection() {
+  var host = el("wx-results");
+  var res;
+  try {
+    res = correctHorsepower(num("wx-hp", null), num("wx-temp", null),
+      num("wx-pressure", null), num("wx-rh", null));
+  } catch (e) {
+    host.innerHTML = '<div class="warn">' + esc(e.message) + "</div>";
+    return;
+  }
+  var html = [];
+  html.push('<div class="estimate-banner">SAE J1349 CORRECTED — ' +
+    "the corrected figure is what the motor would make on the " +
+    "standard day, for comparing pulls from different days. The " +
+    "observed figure is what the dyno actually measured.</div>");
+  html.push("<table><tr><th></th><th class='num'>Horsepower</th></tr>");
+  html.push("<tr><td>Observed (uncorrected) — as measured</td>" +
+    '<td class="num">' + f1(res.observedHp) + " hp</td></tr>");
+  html.push("<tr><td>Correction factor (SAE J1349)</td>" +
+    '<td class="num">' + res.factor.toFixed(3) + "</td></tr>");
+  html.push("<tr><td><strong>Corrected (SAE J1349)</strong></td>" +
+    '<td class="num"><strong>' + f1(res.correctedHp) + " hp</strong></td></tr>");
+  html.push("</table>");
+  html.push("<p>Conditions used: " + g(res.tempF) + " °F (" + f1(res.tempC) +
+    " °C), " + g(res.pressureInHg) + " inHg station pressure (" +
+    f1(res.pressureKpa) + " kPa), " + g(res.relHumidityPct) +
+    "% relative humidity — dry-air pressure " + f1(res.dryKpa) +
+    " kPa. Reference: 77°F (25°C), 99 kPa (29.235 inHg) dry air, " +
+    "0% humidity.</p>");
+  if (res.outsideValidRange) {
+    html.push('<div class="warn">Outside the range SAE J1349 Table 2 ' +
+      "says the correction is valid for (dry-air pressure 90–105 kPa, " +
+      "inlet temperature 15–35°C) — treat the corrected number as " +
+      "approximate, not a rating.</div>");
+  }
+  html.push('<p class="muted">CF = 1.18 × (99 / Pd) × √((T + 273) / 298) ' +
+    "− 0.18. Source: SAE J1349 (Rev JAN2011) §5.6.1, Table 2. " +
+    "Naturally aspirated spark-ignition, wide-open throttle only.</p>");
+  host.innerHTML = html.join("");
 }
 
 // ---------------- catalog ----------------
@@ -692,6 +847,17 @@ function init() {
 
   el("run-a").addEventListener("click", runDyno);
   el("run-compare").addEventListener("click", runCompare);
+  el("wx-run").addEventListener("click", runWeatherCorrection);
+  el("wx-use-run").addEventListener("click", function () {
+    if (!lastRun) {
+      el("wx-results").innerHTML = '<div class="warn">No run yet — hit ' +
+        "<strong>Run the dyno</strong> first, or type the horsepower " +
+        "from a real dyno sheet into the box.</div>";
+      return;
+    }
+    el("wx-hp").value = String(lastRun.result.peak_hp);
+    el("wx-results").innerHTML = "";
+  });
   el("a-baseline").addEventListener("change", function () { onBaselineChange("a"); });
   el("b-baseline").addEventListener("change", function () { onBaselineChange("b"); });
   el("a-cam").addEventListener("change", function () {

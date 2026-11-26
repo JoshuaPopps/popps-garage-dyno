@@ -13,7 +13,10 @@
  * curves rise then fall), mod behavior (bigger carb/cam/exhaust gain
  * power and move the peak up; drag pipes cost low-end torque), SAE
  * correction (Phoenix summer costs power; standard day is ~0.97),
- * A/B compare math, run-history storage (save, date ordering, delete,
+ * SAE J1349 weather correction from measured temperature, station
+ * pressure and humidity (published worked example, reference-day
+ * identity, missing-input refusal, out-of-range flag), A/B compare
+ * math, saved-run comparison (overlay two saved runs on one chart), run-history storage (save, date ordering, delete,
  * chart series and gains, 50-run cap), loading a saved run back into
  * the form (round-trip, stock fallback for unknown or wrong-family
  * parts, bad-record and bad-number handling), and unsupported-family
@@ -31,7 +34,9 @@ const H = require("./handoff.js");
 const GBS = require("../garage-build-sheets/store.js");
 const {
   DATA, estimate, compare, stockCombo, stockFalloff,
-  saeCorrectionFactor, applySae, validateData, UnsupportedError
+  saeCorrectionFactor, applySae, validateData, UnsupportedError,
+  saeJ1349FactorFromWeather, correctHorsepower,
+  saturationVaporPressureKpa, dryAirPressureKpa
 } = dyno;
 
 let passed = 0;
@@ -204,6 +209,114 @@ test("altitude alone costs power", () => {
 test("pressure falls with altitude", () => {
   assert.ok(dyno.pressureKpa(5280) < dyno.pressureKpa(0));
   assert.ok(Math.abs(dyno.pressureKpa(0) - 101.325) < 0.01);
+});
+
+// ---------------------------------------------------------------- SAE J1349
+// weather correction (measured temperature, station pressure, humidity)
+//
+// Formula wired (verified against the published sources in dyno.js):
+//   CF = 1.18 x (99 / Pd) x sqrt((T + 273) / 298) - 0.18
+//   Corrected HP = observed HP x CF
+// Pd = dry-air pressure in kPa, T in deg C. Reference: 25 deg C
+// (77 deg F), 99 kPa (29.235 inHg) dry air, 0% RH.
+test("J1349 worked example from the published source", () => {
+  // GAINS worked example: 14.5 psi, 85 deg F, 40% RH -> CF 1.017.
+  // 14.5 psi = 29.5223 inHg. Hand arithmetic with the wired
+  // Magnus vapor pressure: P = 99.97 kPa, pSat(29.44 C) = 4.10 kPa,
+  // Pv = 1.64 kPa, Pd = 98.33 kPa,
+  // CF = 1.18 x (99/98.33) x sqrt(302.44/298) - 0.18 = 1.0168.
+  const inHg = 14.5 * 2.03602;
+  const cf = saeJ1349FactorFromWeather(85, inHg, 40);
+  assert.ok(Math.abs(cf - 1.017) < 0.001, cf);
+  const res = correctHorsepower(100, 85, inHg, 40);
+  assert.equal(res.factor, 1.017);
+  assert.ok(Math.abs(res.correctedHp - 101.7) < 0.1, res.correctedHp);
+  assert.equal(res.observedHp, 100);
+  assert.ok(Math.abs(res.dryKpa - 98.3) < 0.1, res.dryKpa);
+  assert.equal(res.outsideValidRange, false);
+});
+test("J1349 reference day is factor 1.0", () => {
+  // 77 deg F, 29.235 inHg, 0% RH = the standard day itself.
+  const cf = saeJ1349FactorFromWeather(77, 29.235, 0);
+  assert.ok(Math.abs(cf - 1.0) < 0.001, cf);
+  const res = correctHorsepower(80, 77, 29.235, 0);
+  assert.equal(res.factor, 1);
+  assert.equal(res.correctedHp, res.observedHp);
+  assert.equal(res.dryKpa, 99);
+});
+test("J1349 corrected is observed times the factor", () => {
+  for (const [hp, t, p, rh] of [[69, 110, 28.5, 20], [115, 60, 30.1, 65], [48, 95, 27.0, 80]]) {
+    const res = correctHorsepower(hp, t, p, rh);
+    assert.ok(Math.abs(res.correctedHp - hp * res.factor) < 0.15,
+      hp + "hp: " + res.correctedHp + " vs " + hp * res.factor);
+  }
+});
+test("J1349 cross-check against a second published example", () => {
+  // Mechanics Calculator: 400 observed HP at 29.50 inHg, 85 deg F,
+  // 50% RH -> "~406–408 HP". Hand arithmetic with the wired
+  // formula: Pd = 97.8 kPa, CF = 1.0228, 400 x 1.0228 = 409.1 HP —
+  // 0.3% above their approximate range, inside a 406–410 window.
+  // Their range is approximate ("~"); the gainsecu example above
+  // is the exact anchor.
+  const res = correctHorsepower(400, 85, 29.50, 50);
+  assert.ok(Math.abs(res.factor - 1.0228) < 0.002, res.factor);
+  assert.ok(res.correctedHp >= 406 && res.correctedHp <= 410, res.correctedHp);
+});
+test("J1349 missing inputs refuse, naming the field", () => {
+  assert.throws(() => correctHorsepower(null, 85, 29.92, 40), /Observed horsepower is missing/);
+  assert.throws(() => correctHorsepower(undefined, 85, 29.92, 40), /Observed horsepower is missing/);
+  assert.throws(() => correctHorsepower(100, null, 29.92, 40), /Temperature is missing/);
+  assert.throws(() => correctHorsepower(100, 85, null, 40), /Barometric pressure is missing/);
+  assert.throws(() => correctHorsepower(100, 85, 29.92, null), /Relative humidity is missing/);
+  assert.throws(() => correctHorsepower(100, 85, 29.92, undefined), /Relative humidity is missing/);
+});
+test("J1349 refuses out-of-range inputs", () => {
+  assert.throws(() => correctHorsepower(0, 85, 29.92, 40), /above 0/);
+  assert.throws(() => correctHorsepower(100, 200, 29.92, 40), /between -20 and 130/);
+  assert.throws(() => correctHorsepower(100, 85, 10, 40), /between 20 and 32 inHg/);
+  assert.throws(() => correctHorsepower(100, 85, 29.92, 101), /between 0 and 100%/);
+  assert.throws(() => correctHorsepower(100, 85, 29.92, -5), /between 0 and 100%/);
+});
+test("J1349 humidity displaces dry air", () => {
+  // Same temperature and pressure: dry air needs no vapor
+  // subtraction, saturated air loses the full saturation pressure.
+  assert.equal(dryAirPressureKpa(100, 25, 0), 100);
+  const pSat25 = saturationVaporPressureKpa(25);
+  assert.ok(Math.abs(pSat25 - 3.17) < 0.05, pSat25); // ~3.17 kPa at 25 C
+  assert.ok(Math.abs(dryAirPressureKpa(100, 25, 100) - (100 - pSat25)) < 0.001);
+  // Humid air is thinner, so the same pull corrects higher.
+  const dry = saeJ1349FactorFromWeather(85, 29.92, 0);
+  const wet = saeJ1349FactorFromWeather(85, 29.92, 100);
+  assert.ok(wet > dry, dry + " vs " + wet);
+});
+test("J1349 flags conditions outside the standard's valid range", () => {
+  // J1349 Table 2: dry-air pressure 90–105 kPa, inlet 15–35 C.
+  assert.equal(correctHorsepower(80, 77, 29.235, 0).outsideValidRange, false);
+  assert.equal(correctHorsepower(80, 77, 25, 0).outsideValidRange, true); // Pd ~84.7 kPa
+  assert.equal(correctHorsepower(80, 110, 29.92, 0).outsideValidRange, true); // 43 C
+  assert.equal(correctHorsepower(80, 40, 29.92, 0).outsideValidRange, true); // 4 C
+});
+test("weather-correction card wiring: inputs, button, formula, source", () => {
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  const appjs = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
+  assert.ok(html.includes('id="wx-hp"'), "observed HP input exists");
+  assert.ok(html.includes('id="wx-temp"'), "temperature input exists");
+  assert.ok(html.includes('id="wx-pressure"'), "pressure input exists");
+  assert.ok(html.includes('id="wx-rh"'), "humidity input exists");
+  assert.ok(html.includes('id="wx-run"'), "correct button exists");
+  assert.ok(html.includes('id="wx-use-run"'), "use-this-run button exists");
+  assert.ok(html.includes('id="wx-results"'), "results host exists");
+  assert.ok(html.includes("station (absolute) pressure"),
+    "card tells the user to use station pressure, not the weather report");
+  assert.ok(html.includes("CF = 1.18"), "card prints the correction formula");
+  assert.ok(html.includes("SAE J1349 (Rev JAN2011)"), "card cites the standard");
+  assert.ok(appjs.includes("correctHorsepower("), "correction goes through correctHorsepower");
+  assert.ok(appjs.includes('id="wx-run"') || appjs.includes('el("wx-run")'),
+    "button is wired in app.js");
+  assert.ok(appjs.includes("Use this run's peak HP") || html.includes("Use this run's peak HP"),
+    "the card offers the latest run's peak HP");
+  assert.ok(html.includes("Weather correction (SAE J1349)"),
+    "About tab names the weather correction");
 });
 
 // ---------------------------------------------------------------- compare
@@ -463,9 +576,9 @@ test("handoff wiring: history rows offer Send, the panel asks, send stays blocke
   assert.ok(appjs.includes("Dyno_Handoff.buildUrl"), "send goes through Dyno_Handoff.buildUrl");
   assert.ok(appjs.includes("window.location.href"), "send opens the build-sheets link");
 });
-test("sw.js precaches handoff.js at cache v14", () => {
+test("sw.js precaches handoff.js at cache v16", () => {
   const sw = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
-  assert.ok(sw.includes("garage-dyno-v14"), "cache version bumped to v14");
+  assert.ok(sw.includes("garage-dyno-v16"), "cache version bumped to v16");
   assert.ok(sw.includes("handoff.js"), "handoff.js is precached for offline use");
   assert.ok(sw.includes("sw-update.js"), "sw-update.js is precached for offline use");
 });
@@ -484,6 +597,70 @@ test("service-worker update button is wired", () => {
     "vendored sw-update.js is byte-identical to canonical"
   );
 });
+/* ---------------- saved-run comparison ---------------------------------- */
+function savedPair() {
+  const base = stockCombo("evo-1340");
+  const hotCombo = Object.assign({}, base, { carb: "hsr48", exhaust: "two-into-1" });
+  const a = dyno.makeRunRecord(base, estimate(base), "2026-11-19T12:00:00.000Z");
+  const b = dyno.makeRunRecord(hotCombo, estimate(hotCombo), "2026-11-20T12:00:00.000Z");
+  return [a, b];
+}
+test("compareSavedRuns overlays two saved runs and matches their saved peaks", () => {
+  const [a, b] = savedPair();
+  const [ra, rb, d] = dyno.compareSavedRuns(a, b);
+  // Curves come back (chartable), peaks match what was saved.
+  assert.ok(ra.curve.length > 10 && rb.curve.length > 10, "both runs need curves");
+  assert.ok(Math.abs(ra.peak_hp - a.peak_hp) < 0.1, "A re-run must match saved HP");
+  assert.ok(Math.abs(ra.peak_tq - a.peak_tq) < 0.1, "A re-run must match saved TQ");
+  assert.ok(Math.abs(rb.peak_hp - b.peak_hp) < 0.1, "B re-run must match saved HP");
+  assert.ok(Math.abs(rb.peak_tq - b.peak_tq) < 0.1, "B re-run must match saved TQ");
+  // Same delta math as compare(): HSR48 + 2-into-1 gains.
+  assert.ok(d.hp > 0 && d.tq > 0, "hot combo should gain on both");
+  assert.ok(Math.abs(d.hp - (rb.peak_hp - ra.peak_hp)) < 0.05);
+  assert.ok(Math.abs(d.hp_pct - 100.0 * (rb.peak_hp - ra.peak_hp) / ra.peak_hp) < 0.05);
+  // The two curves differ — an overlay of identical curves is useless.
+  assert.notDeepEqual(ra.curve, rb.curve);
+});
+test("compareSavedRuns refuses the same run twice", () => {
+  const [a] = savedPair();
+  assert.throws(() => dyno.compareSavedRuns(a, a), /two different runs/);
+});
+test("compareSavedRuns refuses missing or unloadable runs", () => {
+  const [a, b] = savedPair();
+  assert.throws(() => dyno.compareSavedRuns(null, b), /pick two saved runs/);
+  assert.throws(() => dyno.compareSavedRuns(a, null), /pick two saved runs/);
+  assert.throws(() => dyno.compareSavedRuns(undefined, undefined), /pick two saved runs/);
+  const broken = Object.assign({}, b);
+  broken.combo = { baseline: "nope" };
+  assert.throws(() => dyno.compareSavedRuns(a, broken), /no longer loadable/);
+});
+test("compareSavedRuns follows loadable fallbacks for stale parts", () => {
+  const [a, b] = savedPair();
+  b.combo.carb = "no-such-carb"; // saved under a catalog that moved on
+  const [ra, rb, d] = dyno.compareSavedRuns(a, b);
+  assert.ok(rb.peak_hp > 0, "fallback combo must still estimate");
+  assert.ok(typeof d.hp === "number");
+});
+test("saved-run comparison wiring: History tab picks two runs and overlays them", () => {
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  const appjs = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
+  assert.ok(html.includes("overlay their horsepower and torque curves"),
+    "History intro names the saved-run comparison");
+  assert.ok(appjs.includes('id="saved-compare-a"'), "run A picker exists");
+  assert.ok(appjs.includes('id="saved-compare-b"'), "run B picker exists");
+  assert.ok(appjs.includes('id="run-saved-compare"'), "compare button exists");
+  assert.ok(appjs.includes('id="results-saved-compare"'), "results host exists");
+  assert.ok(appjs.includes("compareSavedRuns(recA, recB)"), "compare goes through compareSavedRuns");
+  assert.ok(appjs.includes("Compare two saved runs"), "the card is headed Compare two saved runs");
+  assert.ok(appjs.includes("Save at least two runs to compare them"),
+    "fewer than two runs explains itself instead of a dead button");
+  // Same chart call as the A / B tab: solid A, dashed B, both curves.
+  assert.ok(appjs.includes('["A", ra, "#c4a6ff", "#ededf2", false]'),
+    "run A draws solid purple HP / chrome TQ like the A / B tab");
+  assert.ok(appjs.includes('["B", rb, "#9d6bff", "#9a9aa6", true]'),
+    "run B draws dashed like the A / B tab");
+});
+
 test("sent envelope passes the real build-sheets receiver end to end", () => {
   const run = sampleRun();
   const url = H.buildUrl(run, { rosterKey: "b1", name: "1995 Fat Boy Bobber" });

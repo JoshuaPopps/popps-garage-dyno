@@ -21,7 +21,16 @@
  *     rpm it peaks at.
  *   - Horsepower at every rpm is exactly torque * rpm / 5252.
  *   - SAE J1349 correction converts between observed power at ambient
- *     conditions and corrected power at standard conditions.
+ *     conditions and corrected power at standard conditions. Two
+ *     directions live here: saeCorrectionFactor()/applySae() start
+ *     from corrected power and divide by the factor to show what the
+ *     motor makes in real air (pressure from altitude, humidity
+ *     assumed 0); correctHorsepower() takes a measured HP plus real
+ *     weather-station inputs — temperature, station barometric
+ *     pressure, relative humidity — and returns observed HP
+ *     alongside SAE J1349 corrected HP. The correction formula is
+ *     verified against the published standard, not quoted from
+ *     memory — see the SAE J1349 section below for the sources.
  *
  * DATA (baselines, carbs, cams, exhausts, heads, air, fuel, presets)
  * is generated into this file — edit the DATA block directly; every
@@ -3262,14 +3271,18 @@ function estimate(combo) {
   };
 }
 
+function resultDiff(ra, rb) {
+  return {
+    hp: roundTo(rb.peak_hp - ra.peak_hp, 1),
+    hp_pct: roundTo(100.0 * (rb.peak_hp - ra.peak_hp) / ra.peak_hp, 1),
+    tq: roundTo(rb.peak_tq - ra.peak_tq, 1),
+    tq_pct: roundTo(100.0 * (rb.peak_tq - ra.peak_tq) / ra.peak_tq, 1)
+  };
+}
+
 function compare(comboA, comboB) {
   var a = estimate(comboA), b = estimate(comboB);
-  return [a, b, {
-    hp: roundTo(b.peak_hp - a.peak_hp, 1),
-    hp_pct: roundTo(100.0 * (b.peak_hp - a.peak_hp) / a.peak_hp, 1),
-    tq: roundTo(b.peak_tq - a.peak_tq, 1),
-    tq_pct: roundTo(100.0 * (b.peak_tq - a.peak_tq) / a.peak_tq, 1)
-  }];
+  return [a, b, resultDiff(a, b)];
 }
 
 // ---------------------------------------------------------------- run history
@@ -3405,6 +3418,20 @@ function historyLoadableRun(rec) {
   };
 }
 
+/* Compare two saved runs on one chart: re-estimate each saved combo
+ * (the same re-run loadSavedRun does, so the curves match the saved
+ * peaks) and diff them like compare(). The same run twice, a missing
+ * record, or a record whose baseline is gone all throw — the UI
+ * guards the first two, this guards the rest. */
+function compareSavedRuns(recA, recB) {
+  if (!recA || !recB) throw new Error("compare saved runs: pick two saved runs");
+  if (recA.id === recB.id) throw new Error("compare saved runs: pick two different runs");
+  var a = historyLoadableRun(recA), b = historyLoadableRun(recB);
+  if (!a || !b) throw new Error("compare saved runs: a saved run is no longer loadable");
+  var ra = estimate(a.combo), rb = estimate(b.combo);
+  return [ra, rb, resultDiff(ra, rb)];
+}
+
 function historyChartSeries(runs) {
   var sorted = historySorted(runs.filter(historyValidRecord));
   var hp = sorted.map(function (r) { return r.peak_hp; });
@@ -3447,6 +3474,148 @@ function saeCorrectionFactor(tempF, altitudeFt, relHumidity) {
 function applySae(result, tempF, altitudeFt, relHumidity) {
   var cf = saeCorrectionFactor(tempF, altitudeFt, relHumidity);
   return [roundTo(result.peak_hp / cf, 1), roundTo(result.peak_tq / cf, 1), roundTo(cf, 3)];
+}
+
+// ---------------------------------------------------------------- SAE J1349
+// weather correction (measured pressure + humidity)
+//
+// The Conditions fieldset on the Dyno tab works the other way round:
+// the estimate IS corrected power (standard day), and applySae()
+// divides by the factor to show what the motor makes in real air —
+// with pressure derived from altitude (ISA standard atmosphere)
+// and humidity assumed 0, because that form has no barometer
+// field. The functions below take a REAL weather station instead:
+// the user enters temperature, station (absolute) barometric
+// pressure, and relative humidity, and correctHorsepower() returns
+// the measured (uncorrected) HP alongside the SAE J1349 corrected
+// HP, both labeled, with the conditions used.
+//
+// Formula (verified against the published sources below, not
+// quoted from memory):
+//   CF = 1.18 x (99 / Pd) x sqrt((T + 273) / 298) - 0.18
+//   Corrected HP = observed HP x CF
+// where T is intake air temperature in deg C and Pd is dry-air
+// pressure in kPa (barometric pressure minus water vapor
+// pressure). Reference conditions: 25 deg C (77 deg F), 99 kPa
+// (29.235 inHg) dry air, 0% relative humidity.
+//
+// Sources:
+//   - SAE J1349 (Rev JAN2011), "Engine Power Test Code — Spark
+//     Ignition and Compression Ignition — As Installed Net Power
+//     Rating", SAE International: Table 2 reference conditions
+//     (99 kPa dry air, 25 deg C; valid dry-air range 90–105 kPa,
+//     inlet temperature 15–35 deg C); §3.7 assumed 85% mechanical
+//     efficiency; §5.6.1 Eq. 3 atmospheric factor
+//     CA = (99.0/Pado) x sqrt((t0+273)/298) and Eq. 6/7,
+//     Bpc/Bpo = 1 + 1.176 x (CA - 1) — the 1.18 / -0.18 form
+//     above, rounded. Reading-room copy:
+//     https://brxd.fullsight.org/site/binaries/content/assets/sae-org/content/standards/reading-room/j1349_201109.pdf
+//   - Mechanics Calculator, "Dyno Correction Factors: SAE, DIN,
+//     and STD Methods Explained" — same formula, same reference
+//     conditions:
+//     https://mechanicscalculator.com/blog/dyno-correction-factors-explained
+//   - GAINS, "Dyno correction factor calculator (SAE J1349 and
+//     STD)" — same formula plus the worked example the tests pin:
+//     14.5 psi, 85 deg F, 40% RH -> CF 1.017:
+//     https://gainsecu.com/tools/dyno-correction
+//   - Saturation vapor pressure: Magnus formula over water,
+//     pSat = 0.61094 x exp(17.625 x T / (T + 243.04)) kPa — the
+//     same constants saeCorrectionFactor() above already uses,
+//     and the standard Tetens/Magnus form (see e.g.
+//     https://calculatorcorp.com/dyno-correction-calculator/).
+//
+// Scope notes, straight from the standard: the correction is for
+// naturally aspirated spark-ignition engines at wide-open throttle
+// (§5.6.1); boosted engines whose controls hold absolute pressure
+// must NOT be corrected for barometric pressure (§5.5.2); the
+// factors are valid only for dry-air pressure 90–105 kPa and
+// inlet temperature 15–35 deg C (Table 2) — correctHorsepower()
+// flags out-of-range conditions instead of silently correcting.
+
+var J1349_REF = {
+  tempC: 25,
+  tempF: 77,
+  dryKpa: 99,
+  pressureInHg: 29.235,
+  relHumidityPct: 0,
+  dryMinKpa: 90,   /* Table 2 valid range, dry-air pressure */
+  dryMaxKpa: 105,
+  tempMinC: 15,    /* Table 2 valid range, inlet temperature */
+  tempMaxC: 35
+};
+var INHG_TO_KPA = 3.38639;
+
+function saturationVaporPressureKpa(tempC) {
+  return 0.61094 * Math.exp(17.625 * tempC / (tempC + 243.04));
+}
+
+function dryAirPressureKpa(barometricKpa, tempC, relHumidityPct) {
+  return barometricKpa - saturationVaporPressureKpa(tempC) * (relHumidityPct / 100.0);
+}
+
+function saeJ1349Factor(tempC, dryKpa) {
+  return 1.18 * (J1349_REF.dryKpa / dryKpa) * Math.sqrt((tempC + 273.0) / 298.0) - 0.18;
+}
+
+function saeJ1349FactorFromWeather(tempF, pressureInHg, relHumidityPct) {
+  var tempC = (tempF - 32.0) * 5.0 / 9.0;
+  var dryKpa = dryAirPressureKpa(pressureInHg * INHG_TO_KPA, tempC, relHumidityPct);
+  return saeJ1349Factor(tempC, dryKpa);
+}
+
+function wxMissing(v) {
+  return v === null || v === undefined || v === "" || typeof v !== "number" || isNaN(v);
+}
+
+/* Correct a measured horsepower to the SAE J1349 standard day.
+ * Every input is required: a correction from half a weather
+ * station is worse than none, so a missing field refuses with a
+ * message naming it instead of guessing 0. Returns observed and
+ * corrected HP, the factor, and the conditions used; flags
+ * outsideValidRange when the dry-air pressure or temperature is
+ * outside the range J1349 Table 2 says the correction is valid
+ * for — flagged, not silently corrected. */
+function correctHorsepower(observedHp, tempF, pressureInHg, relHumidityPct) {
+  if (wxMissing(observedHp)) {
+    throw new Error("Observed horsepower is missing — enter the horsepower the dyno measured.");
+  }
+  if (wxMissing(tempF)) {
+    throw new Error("Temperature is missing — enter the air temperature in °F.");
+  }
+  if (wxMissing(pressureInHg)) {
+    throw new Error("Barometric pressure is missing — enter the station (absolute) pressure in inHg.");
+  }
+  if (wxMissing(relHumidityPct)) {
+    throw new Error("Relative humidity is missing — enter the relative humidity in %.");
+  }
+  if (observedHp <= 0) throw new Error("Observed horsepower must be above 0.");
+  if (tempF < -20 || tempF > 130) throw new Error("Temperature must be between -20 and 130 °F.");
+  if (pressureInHg < 20 || pressureInHg > 32) {
+    throw new Error("Barometric pressure must be between 20 and 32 inHg — station pressure, not the sea-level-adjusted weather-report figure.");
+  }
+  if (relHumidityPct < 0 || relHumidityPct > 100) {
+    throw new Error("Relative humidity must be between 0 and 100%.");
+  }
+  var tempC = (tempF - 32.0) * 5.0 / 9.0;
+  var pressureKpa = pressureInHg * INHG_TO_KPA;
+  var dryKpa = dryAirPressureKpa(pressureKpa, tempC, relHumidityPct);
+  if (dryKpa <= 0) {
+    throw new Error("Dry-air pressure came out at or below zero — check the pressure and humidity.");
+  }
+  var factor = saeJ1349Factor(tempC, dryKpa);
+  return {
+    observedHp: roundTo(observedHp, 1),
+    correctedHp: roundTo(observedHp * factor, 1),
+    factor: roundTo(factor, 3),
+    tempF: tempF,
+    tempC: roundTo(tempC, 1),
+    pressureInHg: pressureInHg,
+    pressureKpa: roundTo(pressureKpa, 1),
+    dryKpa: roundTo(dryKpa, 1),
+    relHumidityPct: relHumidityPct,
+    outsideValidRange: dryKpa < J1349_REF.dryMinKpa || dryKpa > J1349_REF.dryMaxKpa ||
+      tempC < J1349_REF.tempMinC || tempC > J1349_REF.tempMaxC
+  };
 }
 
 // ---------------------------------------------------------------- validation
@@ -3519,6 +3688,13 @@ if (typeof module !== "undefined" && module.exports) {
     saeCorrectionFactor: saeCorrectionFactor,
     applySae: applySae,
     pressureKpa: pressureKpa,
+    J1349_REF: J1349_REF,
+    INHG_TO_KPA: INHG_TO_KPA,
+    saturationVaporPressureKpa: saturationVaporPressureKpa,
+    dryAirPressureKpa: dryAirPressureKpa,
+    saeJ1349Factor: saeJ1349Factor,
+    saeJ1349FactorFromWeather: saeJ1349FactorFromWeather,
+    correctHorsepower: correctHorsepower,
     validateData: validateData,
     HISTORY_MAX_RUNS: HISTORY_MAX_RUNS,
     historyLabel: historyLabel,
@@ -3528,6 +3704,7 @@ if (typeof module !== "undefined" && module.exports) {
     historyAdd: historyAdd,
     historyDelete: historyDelete,
     historyLoadableRun: historyLoadableRun,
+    compareSavedRuns: compareSavedRuns,
     historyChartSeries: historyChartSeries
   };
 }

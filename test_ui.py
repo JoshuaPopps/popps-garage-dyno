@@ -157,15 +157,73 @@ def main():
             htext = page.inner_text("#history-content")
             assert "First saved run to latest" in htext, "gain line missing: %r" % htext[:300]
             assert "ESTIMATE" in htext, "history must stay labeled ESTIMATE"
-            rows = page.query_selector_all("#history-content table tr")
+            rows = page.query_selector_all("#history-table tr")
             assert len(rows) == 3, "history table should have 2 runs + header, got %d" % len(rows)
+            # 9b. Saved-run comparison: overlay the two saved runs.
+            # A defaults to the newest (HSR48) run, B to the stock one.
+            page.click("#run-saved-compare")
+            page.wait_for_selector("#results-saved-compare table", timeout=10000)
+            stext = page.inner_text("#results-saved-compare")
+            assert "difference" in stext.lower(), "saved-run compare table missing"
+            assert "HSR48" in stext, "compare should name the hot run's carb: %r" % stext[:300]
+            assert "ESTIMATE" in stext, "saved-run compare must stay labeled ESTIMATE"
+            assert page.query_selector("#results-saved-compare svg.chart"), \
+                "no saved-run compare chart"
+            lines = page.query_selector_all("#results-saved-compare svg.chart polyline")
+            assert len(lines) == 4, "overlay needs 4 curves (HP+TQ x 2 runs), got %d" % len(lines)
+            # 9c. Load: newest run (HSR48) back onto the Dyno tab.
+            page.click("#history-content button[data-load-run]")
+            page.wait_for_selector("#view-dyno.active", timeout=10000)
+            assert page.input_value("#a-carb") == "hsr48", \
+                "loaded run should restore its carb: %r" % page.input_value("#a-carb")
+            assert page.input_value("#a-baseline") == "m8-107", \
+                "loaded run should restore its baseline"
+            assert "Loaded saved run" in page.inner_text("#results-a"), \
+                "load note missing: %r" % page.inner_text("#results-a")[:200]
+            assert "ESTIMATE" in page.inner_text("#results-a"), \
+                "loaded run must stay labeled ESTIMATE"
+            # Loading must not touch history: both runs still listed.
+            page.click(".nav button[data-view='view-history']")
+            page.wait_for_timeout(300)
+            rows = page.query_selector_all("#history-table tr")
+            assert len(rows) == 3, "load must not delete runs, got %d rows" % len(rows)
+
             page.on("dialog", lambda d: d.accept())
             page.click("#history-content button[data-delete-run]")
             page.wait_for_timeout(500)
-            rows = page.query_selector_all("#history-content table tr")
+            rows = page.query_selector_all("#history-table tr")
             assert len(rows) == 2, "one run should remain after delete, got %d" % len(rows)
             assert "No saved runs yet" not in page.inner_text("#history-content"), \
                 "one run should still be listed"
+
+            # 10. Weather correction (SAE J1349): published worked
+            # example, then a missing input refuses, then use-run.
+            page.click(".nav button[data-view='view-dyno']")
+            page.wait_for_selector("#view-dyno.active", timeout=10000)
+            page.wait_for_selector("#wx-card", timeout=10000)
+            # GAINS worked example: 14.5 psi (29.5223 inHg), 85 F,
+            # 40% RH -> CF 1.017; 100 observed hp -> 101.7 corrected.
+            page.fill("#wx-hp", "100")
+            page.fill("#wx-temp", "85")
+            page.fill("#wx-pressure", "29.5223")
+            page.fill("#wx-rh", "40")
+            page.click("#wx-run")
+            page.wait_for_selector("#wx-results table", timeout=10000)
+            wxtext = page.inner_text("#wx-results")
+            assert "101.7" in wxtext, "corrected HP should be 101.7: %r" % wxtext[:300]
+            assert "1.017" in wxtext, "factor should be 1.017: %r" % wxtext[:300]
+            assert "100.0" in wxtext, "observed HP should show: %r" % wxtext[:300]
+            assert "SAE J1349" in wxtext, "result must name the standard"
+            assert "Conditions used" in wxtext, "result must show the conditions"
+            # Missing pressure refuses with a message naming it.
+            page.fill("#wx-pressure", "")
+            page.click("#wx-run")
+            page.wait_for_selector("#wx-results .warn", timeout=10000)
+            assert "Barometric pressure is missing" in page.inner_text("#wx-results"), \
+                "refusal must name the missing field"
+            # Use-this-run fills the HP box from the latest run.
+            page.click("#wx-use-run")
+            assert page.input_value("#wx-hp") != "", "use-run should fill HP"
 
             browser.close()
     finally:
@@ -174,7 +232,10 @@ def main():
     assert not errors, "page/console errors: %r" % errors
     assert not failed_requests, "failed requests: %r" % failed_requests
     print("UI test passed: presets, run, SAE, compare, catalog, about, "
-          "cam filtering, history (save two runs, chart, delete) — "
+          "cam filtering, history (save two runs, chart, saved-run "
+          "comparison overlay, load one back onto the Dyno tab, delete), "
+          "weather correction (SAE J1349 worked example 101.7 hp at "
+          "CF 1.017, missing-pressure refusal, use-this-run) — "
           "no page errors, no failed requests.")
 
 

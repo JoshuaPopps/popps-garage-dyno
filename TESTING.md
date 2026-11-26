@@ -25,7 +25,7 @@ HP rpm, peak torque, peak torque rpm, redline, and curve length
 (peak values within 0.15 of each other; the only differences are
 trailing-zero formatting, e.g. 71.0 vs 71).
 
-## Engine tests — `node test.js` (41 passed, 0 failed)
+## Engine tests — `node test.js` (46 passed, 0 failed)
 
 Run from the app directory; no dependencies, Node 18+:
 
@@ -275,3 +275,144 @@ invented numbers:
 - Cache bumped v9 → v10 so installed copies pick up the new tab.
   A/B compare, SAE correction, baselines, carbs, cams, and presets
   are untouched — the engine diff is history helpers only.
+
+## Dyno → Build Sheets handoff (2026-11-25, HANDOFF-FORMAT.md v1.1)
+
+- **Sending side built, staging only.** New pure module `handoff.js`
+  (`Dyno_Handoff`: `ROSTER`, `buildEnvelope`, `buildUrl`, same
+  envelope shape as the Evo Diagnostic sender) and a **Send to Build
+  Sheets** button on every History row. The dyno carries no bike
+  identity anywhere — no roster key, no bike picker, no bike on a
+  saved run; presets name example bikes only, and both Evo presets
+  share baseline `evo-1340`, so the baseline cannot identify the
+  bike. The send panel therefore asks at send time: three roster
+  radios (b1 1995 Fat Boy Bobber, b2 1990 Softail, b3 1947
+  Knucklehead — the shared roster names, so the receiver's
+  name-match fallback works), none pre-selected, Send disabled
+  until one is picked; `buildEnvelope` throws without a roster
+  bike, so no link can be built unpicked.
+- **Kind reused, none invented:** `dyno-run-to-mod` (spec §3c, v1)
+  is the kind — the build-sheets receiver for it was already
+  implemented (confirm card, roster/name resolution, pin on
+  confirm, Idea mod at $0), so **no build-sheets code changed**.
+  The payload is the saved-run record verbatim — no jet size, part
+  number, or price anywhere in it (pinned by test).
+- **Tests:** `node test.js` now 55/55 (was 46/46): envelope fields
+  + verbatim run, no-jet/no-price check, base64url round-trip
+  through `buildUrl`, no-bike-no-send (null / missing / unknown
+  key), incomplete-run refusal, button/panel wiring checks, SW
+  precache + version check, and a cross-app check — the sent link
+  parses in the real build-sheets `parsePocketHandoff`, resolves
+  by name, and yields an Idea mod at $0. Build sheets suite
+  untouched, 267/267.
+- **Browser smoke test** (headless Chromium via CDP, local static
+  server): save a run → History row shows Send → panel lists 3
+  bikes, none picked, Send disabled → pick b2 → Send enables →
+  click requests
+  `https://joshuapopps.github.io/garage-build-sheets/?handoff=…`;
+  that captured URL parses in the receiver, resolves by name to
+  the 1990 Softail, and yields an Idea mod at $0. Zero page
+  errors, zero console errors. 12/12 checks passed.
+- Cache bumped v12 → v13 so installed copies pick up `handoff.js`.
+  One test-only fix on the way: the first `sampleRun` used exhaust
+  key `short-pipes` (the spec example's wording) — the real catalog
+  key is `short-shots`; the app code was fine, the test was wrong.
+
+## Load a saved run (2026-11-25)
+
+- **New: Load button on every saved run.** The History tab's table
+  gains a Load button next to Delete. Tapping it puts that run's
+  combo back on the Dyno tab — baseline, displacement, compression,
+  carb, cam, exhaust, heads, air, fuel, rev limit — plus the
+  temperature and altitude it was run in, then re-runs immediately
+  with a "Loaded saved run" note. Tweak any field and hit Run the
+  dyno again. Loading never edits or deletes the saved record, and
+  the re-run is a fresh estimate, still labeled ESTIMATE.
+- **Engine:** one pure helper in `dyno.js`, `historyLoadableRun`
+  (exported for tests) — it reuses the existing save format, nothing
+  new invented. A record saved under an older catalog that names a
+  part no longer in the catalog (or a cam from another family, which
+  the cam select would never offer for that baseline) falls back to
+  the baseline's stock part; unknown bolt-ons fall back to stock /
+  pump fuel; bad numbers (NaN, negative, strings) become blank; an
+  unknown baseline is not loadable at all.
+- **Latent bug fixed on the way:** `setCombo` only wrote the
+  displacement, compression, and rev-limit boxes when the combo had
+  a value, so loading a stock-displacement run after a big-bore one
+  left the old number sitting in the box. It now assigns every
+  field, blank included. Presets benefit too — same stale-value
+  path.
+- **Tests:** 5 new engine tests (hot-combo round-trip re-estimates
+  to the saved peaks; unknown/wrong-family parts fall back to stock;
+  bad records rejected; bad numbers dropped; conditions default to
+  77°F / sea level) — `node test.js` now 46/46. The UI test gains a
+  load flow (save two runs → Load the HSR48 one → Dyno tab shows its
+  carb and baseline, "Loaded saved run" note, ESTIMATE label, both
+  runs still in history) and still passes with zero page errors and
+  zero failed requests.
+- Cache bumped v11 → v12 so installed copies pick up the Load
+  button. The 50-run cap and save/delete behavior are untouched.
+
+## SAE J1349 weather correction (2026-11-25)
+
+- **New: Weather correction card under the Dyno results.** Enter a
+  measured (observed) horsepower plus the dyno-room weather —
+  temperature (°F), station (absolute) barometric pressure (inHg),
+  relative humidity (%) — and the card shows observed HP alongside
+  SAE J1349 corrected HP, the correction factor, and the conditions
+  used, in the same table shape as the A / B compare results. The
+  HP box auto-fills from the latest run's peak when empty (never
+  overwriting a typed dyno-sheet number), and a **Use this run's
+  peak HP** button re-fills it on demand. The card says plainly to
+  use station pressure from the dyno-room barometer, not the
+  sea-level-adjusted weather-report figure.
+- **Formula verified from the published standard before wiring, not
+  quoted from memory.** SAE J1349 (Rev JAN2011), "Engine Power Test
+  Code", reading-room copy — Table 2 reference conditions (99 kPa
+  dry air, 25 °C; valid dry-air range 90–105 kPa, inlet 15–35 °C),
+  §3.7 assumed 85% mechanical efficiency, §5.6.1 Eq. 3 atmospheric
+  factor CA and Eq. 6/7 (Bpc/Bpo = 1 + 1.176 × (CA − 1)) — plus two
+  independent published explainers that print the same simplified
+  form (Mechanics Calculator; GAINS). Wired exactly as published:
+  CF = 1.18 × (99 / Pd) × √((T + 273) / 298) − 0.18, Pd = dry-air
+  pressure in kPa, T in °C; corrected HP = observed HP × CF.
+  Saturation vapor pressure is the Magnus formula with the same
+  constants the existing altitude-based `saeCorrectionFactor`
+  already uses. The formula and the sources are printed in the card,
+  in the About tab, and in the `dyno.js` header comment.
+- **Direction is the reverse of the existing Conditions fieldset:**
+  that one starts from corrected power (the estimate IS a standard-
+  day number) and divides by the factor to show real-air power,
+  with pressure derived from altitude and humidity assumed 0. The
+  new card starts from a measured HP and real weather-station
+  inputs. The old path is untouched — `saeCorrectionFactor` /
+  `applySae` unchanged, all prior SAE tests still pass.
+- **Missing inputs refuse, naming the field** — a correction from
+  half a weather station is worse than none. Out-of-range inputs
+  (HP ≤ 0, temp outside −20–130 °F, pressure outside 20–32 inHg,
+  RH outside 0–100%) refuse too. Conditions outside the standard's
+  own validity range (dry air 90–105 kPa, inlet 15–35 °C) are
+  flagged in the result, not silently corrected. Scope per the
+  standard is stated in the card: naturally aspirated
+  spark-ignition, wide-open throttle only; boosted engines must not
+  be corrected for barometric pressure (§5.5.2).
+- **Tests:** 9 new engine tests — `node test.js` now 70/70 (was
+  61/61): the GAINS published worked example (14.5 psi, 85 °F, 40%
+  RH → CF 1.017; 100 hp → 101.7 hp, hand arithmetic shown in the
+  test), the reference-day identity (77 °F, 29.235 inHg, 0% RH →
+  CF 1.000, corrected = observed), corrected = observed × factor,
+  a second published example cross-check (400 hp at 29.50 inHg,
+  85 °F, 50% RH → 409.1 hp vs the source's approximate "~406–408",
+  inside a documented 406–410 window — their range is approximate,
+  the GAINS example is the exact anchor), missing-input refusals
+  for all four fields, out-of-range refusals, humidity displaces
+  dry air (0% vs 100% RH), the valid-range flag, and a wiring
+  check (inputs, buttons, formula and citation in the HTML, engine
+  call in app.js). The UI test gains a step 10 (worked example in
+  the real browser: 101.7 hp at CF 1.017, missing-pressure refusal,
+  use-this-run fill) and still passes with zero page errors and
+  zero failed requests.
+- Cache bumped v15 → v16 so installed copies pick up the new card.
+  Nothing else in the app changed; diagnostics, bike log, build
+  sheets, carb, timing, speedo, and landing untouched, nothing
+  pushed to GitHub.
