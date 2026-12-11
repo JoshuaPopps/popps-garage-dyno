@@ -582,11 +582,24 @@ test("handoff wiring: history rows offer Send, the panel asks, send stays blocke
   assert.ok(appjs.includes("Dyno_Handoff.buildUrl"), "send goes through Dyno_Handoff.buildUrl");
   assert.ok(appjs.includes("window.location.href"), "send opens the build-sheets link");
 });
-test("sw.js precaches handoff.js at cache v17", () => {
+test("sw.js precaches handoff.js at cache v18", () => {
   const sw = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
-  assert.ok(sw.includes("garage-dyno-v17"), "cache version bumped to v17");
+  assert.ok(sw.includes("garage-dyno-v18"), "cache version bumped to v18");
+  assert.ok(sw.includes("k !== CACHE && k.indexOf('garage-dyno-') === 0"),
+    "activate deletes only own-prefix caches (siblings share the origin)");
   assert.ok(sw.includes("handoff.js"), "handoff.js is precached for offline use");
   assert.ok(sw.includes("sw-update.js"), "sw-update.js is precached for offline use");
+});
+test("saved-compare peak labels never call uncorrected runs corrected", () => {
+  const appjs = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
+  assert.ok(!appjs.includes('"Peak HP (SAE J1349 corrected)"'),
+    "no hardcoded corrected HP label");
+  assert.ok(!appjs.includes('"Peak torque (SAE J1349 corrected)"'),
+    "no hardcoded corrected torque label");
+  assert.ok(appjs.includes('peakLabel("Peak HP")') && appjs.includes('peakLabel("Peak torque")'),
+    "peak labels derive from each run's corrected state");
+  assert.ok(appjs.includes("(uncorrected — as saved)") && appjs.includes("(mixed — see each run)"),
+    "uncorrected and mixed footings are labeled as such");
 });
 test("service-worker update button is wired", () => {
   const sw = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");

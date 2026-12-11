@@ -238,7 +238,7 @@ const DATA = {
    "stock_tq_rpm": 3500,
    "redline": 6000,
    "stock_carb": "tb-tc-46",
-   "stock_cam": "stock-tc103",
+   "stock_cam": "stock-tc96",
    "source": "Torque up to 100 lb-ft (2012 H-D rollout; Motorcycle.com 2014 reveal: 104.7 air-cooled). HP derived: 71 rwhp @ 5,200 (TwinCamDyno) → ~83 crank. No factory hp exists."
   },
   "tc-110": {
@@ -695,24 +695,6 @@ const DATA = {
    "unsourced": false
   },
   "stock-tc96": {
-   "name": "Stock Twin Cam 96/103 (2007–13)",
-   "families": [
-    "Twin Cam"
-   ],
-   "adv_i": null,
-   "adv_e": null,
-   "dur_i": 196,
-   "dur_e": 219,
-   "dur_basis": "unstated",
-   "lift_i": 0.473,
-   "lift_e": 0.474,
-   "lsa": null,
-   "ic": null,
-   "source": "HarleyTechTalk / Big Boyz. Duration basis unstated; LSA and intake closing not published.",
-   "stock": true,
-   "unsourced": false
-  },
-  "stock-tc103": {
    "name": "Stock Twin Cam 96/103 (2007–13)",
    "families": [
     "Twin Cam"

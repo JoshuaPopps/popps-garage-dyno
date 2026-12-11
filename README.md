@@ -20,7 +20,7 @@ combos before spending money, not for bragging rights.
 
 - **Dyno tab** — build a combo: baseline (18 stock Harleys, Flathead
   45 to V-Rod 1250), displacement, compression, carburetor or
-  throttle body (21 cataloged), camshaft (127 cataloged, stock grinds
+  throttle body (21 cataloged), camshaft (126 cataloged, stock grinds
   plus Andrews, S&S, Wood, Feuling, Zippers, Screamin' Eagle, Crane,
   Leinweber, JIMS, Cycle-Rama, V-Thunder, Comp Cams), exhaust, heads,
   air cleaner, fuel, rev limit. Three one-tap presets for example

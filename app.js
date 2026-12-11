@@ -731,6 +731,14 @@ function runSavedCompare() {
       { month: "short", day: "numeric", year: "numeric" });
   }
   function uncorrSuffix(corrected) { return corrected ? "" : " (uncorrected)"; }
+  /* Row labels must not call an uncorrected run "SAE J1349 corrected":
+   * the label follows what BOTH runs actually are; a mixed pair says
+   * so and each cell keeps its own (uncorrected) suffix. */
+  function peakLabel(what) {
+    if (res.a.corrected && res.b.corrected) return what + " (SAE J1349 corrected)";
+    if (!res.a.corrected && !res.b.corrected) return what + " (uncorrected — as saved)";
+    return what + " (mixed — see each run)";
+  }
   var html = [];
   html.push('<div class="estimate-banner">ESTIMATE — crank figures, not a dyno sheet.</div>');
   html.push(chartSvg([
@@ -744,17 +752,18 @@ function runSavedCompare() {
     "B — torque</span></p>");
   html.push("<p><strong>A:</strong> " + esc(recA.label) + " (" + esc(runDate(recA)) + ")<br>" +
     "<strong>B:</strong> " + esc(recB.label) + " (" + esc(runDate(recB)) + ")</p>");
-  html.push('<table><tr><th></th><th class="num">Run A</th><th class="num">Run B</th>' +
+  html.push('<table><tr><th></th><th class="num">Run A' + uncorrSuffix(res.a.corrected) +
+    '</th><th class="num">Run B' + uncorrSuffix(res.b.corrected) + '</th>' +
     '<th class="num">Difference</th></tr>');
   function fmtDiff(v, pct) {
     return (v >= 0 ? "+" : "") + f1(v) + " (" + (pct >= 0 ? "+" : "") + f1(pct) + "%)";
   }
   var rows = [
-    ["Peak HP (SAE J1349 corrected)",
+    [peakLabel("Peak HP"),
       f1(ra.peak_hp) + " @ " + ra.peak_hp_rpm + " rpm" + uncorrSuffix(res.a.corrected),
       f1(rb.peak_hp) + " @ " + rb.peak_hp_rpm + " rpm" + uncorrSuffix(res.b.corrected),
       fmtDiff(d.hp, d.hp_pct)],
-    ["Peak torque (SAE J1349 corrected)",
+    [peakLabel("Peak torque"),
       f1(ra.peak_tq) + " @ " + ra.peak_tq_rpm + " rpm" + uncorrSuffix(res.a.corrected),
       f1(rb.peak_tq) + " @ " + rb.peak_tq_rpm + " rpm" + uncorrSuffix(res.b.corrected),
       fmtDiff(d.tq, d.tq_pct)],
