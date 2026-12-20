@@ -15,11 +15,30 @@
   /* Shared roster (HANDOFF-FORMAT.md section 5) — the same three
    * bikes as the Evo Diagnostic, same names, so the receiver's
    * name-match fallback sees the names it expects. */
+  /* Demo roster (Dec 20, 2026): ONE generic demo bike. The picker is
+   * profile-driven — rosterFromBikes() turns the shared bike profile
+   * (pocket-garage-bikes, same origin) into picker entries, so bikes
+   * the rider adds later show up with no rework. With no profile on
+   * this phone, the demo Fat Boy is the only entry. */
   var ROSTER = [
-    { rosterKey: "b1", name: "1995 Fat Boy Bobber", carb: "S&S Super E" },
-    { rosterKey: "b2", name: "1990 Softail", carb: "Keihin CV40" },
-    { rosterKey: "b3", name: "1947 Knucklehead", carb: "Linkert M74B" }
+    { rosterKey: "b1", name: "1995 Harley-Davidson Fat Boy (demo)", carb: "Keihin CV40" }
   ];
+  function rosterFromBikes(bikes) {
+    if (!Array.isArray(bikes)) return ROSTER.slice();
+    var out = [];
+    bikes.forEach(function (b) {
+      if (b && typeof b.key === "string" && b.key && typeof b.name === "string" && b.name) {
+        out.push({ rosterKey: b.key, name: b.name, carb: (typeof b.carb === "string" ? b.carb : "") });
+      }
+    });
+    return out.length ? out : ROSTER.slice();
+  }
+  function profileRoster() {
+    try {
+      var raw = (typeof localStorage !== "undefined") && localStorage.getItem("pocket-garage-bikes");
+      return rosterFromBikes(raw ? JSON.parse(raw) : null);
+    } catch (e) { return ROSTER.slice(); }
+  }
   var BUILD_SHEETS_URL = "https://joshuapopps.github.io/garage-build-sheets/";
   function base64url(str) {
     var b64;
@@ -27,9 +46,10 @@
     else b64 = btoa(unescape(encodeURIComponent(str)));
     return b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   }
-  function bikeForKey(rosterKey) {
-    for (var i = 0; i < ROSTER.length; i++) {
-      if (ROSTER[i].rosterKey === rosterKey) return ROSTER[i];
+  function bikeForKey(rosterKey, roster) {
+    var list = (roster && roster.length) ? roster : ROSTER;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].rosterKey === rosterKey) return list[i];
     }
     return null;
   }
@@ -48,13 +68,13 @@
     if (typeof run.peak_tq !== "number" || !(run.peak_tq > 0)) return "that run has no peak torque";
     return null;
   }
-  function buildEnvelope(run, bike) {
+  function buildEnvelope(run, bike, roster) {
     var problem = validRun(run);
     if (problem) throw new Error("cannot send this run: " + problem + ".");
     /* No bike, no send. The dyno stores no bike on a run and has no
      * default, no "most recent", and no baseline inference — the
      * caller must pass a roster bike the user just picked. */
-    var rosterBike = bike && bike.rosterKey ? bikeForKey(bike.rosterKey) : null;
+    var rosterBike = bike && bike.rosterKey ? bikeForKey(bike.rosterKey, roster) : null;
     if (!rosterBike) {
       throw new Error("Pick which bike this run is for first — the dyno does not know which bike a run belongs to.");
     }
@@ -65,13 +85,13 @@
       payload: { run: run }
     };
   }
-  function buildUrl(run, bike) {
-    var env = buildEnvelope(run, bike);
+  function buildUrl(run, bike, roster) {
+    var env = buildEnvelope(run, bike, roster);
     var json = JSON.stringify(env);
     if (json.length > 8000) throw new Error("handoff payload over 8,000 characters");
     return BUILD_SHEETS_URL + "?handoff=" + base64url(json);
   }
-  var api = { ROSTER: ROSTER, BUILD_SHEETS_URL: BUILD_SHEETS_URL, base64url: base64url, bikeForKey: bikeForKey, validRun: validRun, buildEnvelope: buildEnvelope, buildUrl: buildUrl };
+  var api = { ROSTER: ROSTER, BUILD_SHEETS_URL: BUILD_SHEETS_URL, base64url: base64url, bikeForKey: bikeForKey, rosterFromBikes: rosterFromBikes, profileRoster: profileRoster, validRun: validRun, buildEnvelope: buildEnvelope, buildUrl: buildUrl };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.Dyno_Handoff = api;
 })(typeof window !== "undefined" ? window : globalThis);

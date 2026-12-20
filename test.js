@@ -516,11 +516,11 @@ function sampleRun() {
   const r = estimate(combo);
   return dyno.makeRunRecord(combo, r, "2026-11-24T17:40:00.000Z", 77, 1152);
 }
-test("handoff roster is exactly b1/b2/b3 with the shared names", () => {
-  assert.deepEqual(H.ROSTER.map(function (b) { return b.rosterKey; }), ["b1", "b2", "b3"]);
-  assert.deepEqual(H.ROSTER.map(function (b) { return b.name; }),
-    ["1995 Fat Boy Bobber", "1990 Softail", "1947 Knucklehead"]);
+test("handoff demo roster is the single Fat Boy; profile extends it", () => {
+  assert.deepEqual(H.ROSTER.map(function (b) { return b.rosterKey; }), ["b1"]);
+  assert.deepEqual(H.ROSTER.map(function (b) { return b.name; }), ["1995 Harley-Davidson Fat Boy (demo)"]);
   assert.equal(H.bikeForKey("b9"), null);
+  assert.equal(H.rosterFromBikes([{ key: "b7", name: "My Bike" }])[0].name, "My Bike");
 });
 test("handoff envelope carries the run verbatim", () => {
   const run = sampleRun();
@@ -530,13 +530,13 @@ test("handoff envelope carries the run verbatim", () => {
   assert.equal(env.kind, "dyno-run-to-mod");
   assert.equal(env.from, "popps-garage-dyno");
   assert.ok(!isNaN(Date.parse(env.sentAt)));
-  assert.deepEqual(env.bike, { rosterKey: "b1", name: "1995 Fat Boy Bobber" });
+  assert.deepEqual(env.bike, { rosterKey: "b1", name: "1995 Harley-Davidson Fat Boy (demo)" });
   assert.deepEqual(Object.keys(env.payload), ["run"]);
   assert.deepEqual(env.payload.run, run);
   assert.ok(env.payload.run.peak_hp > 0 && env.payload.run.peak_tq > 0);
 });
 test("handoff envelope carries no jet size, part number, or price", () => {
-  const env = H.buildEnvelope(sampleRun(), { rosterKey: "b2", name: "1990 Softail" });
+  const env = H.buildEnvelope(sampleRun(), { rosterKey: "b1" });
   const json = JSON.stringify(env).toLowerCase();
   assert.ok(!json.includes("jet"), "no jet size anywhere in the payload");
   assert.ok(!json.includes("price") && !json.includes("cost") && !json.includes("$"),
@@ -545,7 +545,7 @@ test("handoff envelope carries no jet size, part number, or price", () => {
 });
 test("handoff url targets build sheets and round-trips through base64url", () => {
   const run = sampleRun();
-  const url = H.buildUrl(run, { rosterKey: "b1", name: "1995 Fat Boy Bobber" });
+  const url = H.buildUrl(run, { rosterKey: "b1" });
   assert.ok(url.startsWith("https://joshuapopps.github.io/garage-build-sheets/?handoff="), url);
   const b64 = url.split("handoff=")[1];
   assert.ok(/^[-A-Za-z0-9_]+$/.test(b64), "base64url alphabet only, no padding");
@@ -582,9 +582,9 @@ test("handoff wiring: history rows offer Send, the panel asks, send stays blocke
   assert.ok(appjs.includes("Dyno_Handoff.buildUrl"), "send goes through Dyno_Handoff.buildUrl");
   assert.ok(appjs.includes("window.location.href"), "send opens the build-sheets link");
 });
-test("sw.js precaches handoff.js at cache v18", () => {
+test("sw.js precaches handoff.js at cache v20", () => {
   const sw = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
-  assert.ok(sw.includes("garage-dyno-v18"), "cache version bumped to v18");
+  assert.ok(sw.includes("garage-dyno-v20"), "cache version bumped to v20");
   assert.ok(sw.includes("k !== CACHE && k.indexOf('garage-dyno-') === 0"),
     "activate deletes only own-prefix caches (siblings share the origin)");
   assert.ok(sw.includes("handoff.js"), "handoff.js is precached for offline use");
@@ -898,13 +898,13 @@ test("corrected compare wiring: per-run weather inputs, CF shown, save records w
 
 test("sent envelope passes the real build-sheets receiver end to end", () => {
   const run = sampleRun();
-  const url = H.buildUrl(run, { rosterKey: "b1", name: "1995 Fat Boy Bobber" });
+  const url = H.buildUrl(run, { rosterKey: "b1" });
   const b64 = url.split("handoff=")[1];
   const parsed = GBS.parsePocketHandoff(b64);
   assert.equal(parsed.kind, "dyno-run-to-mod");
   assert.equal(parsed.payload.run.peak_hp, run.peak_hp);
   /* Minimal garage: the Fat Boy by name, no roster pin yet. */
-  const store = { bikes: [{ id: "bk1", name: "1995 Fat Boy Bobber", rosterId: null }], roster: [] };
+  const store = { bikes: [{ id: "bk1", name: "1995 Harley-Davidson Fat Boy (demo)", rosterId: null }], roster: [] };
   const res = GBS.resolvePocketHandoffBike(store, parsed);
   assert.equal(res.status, "matched");
   assert.equal(res.via, "name");
@@ -917,4 +917,11 @@ test("sent envelope passes the real build-sheets receiver end to end", () => {
   assert.ok(mod.note.startsWith("ESTIMATE — not a dyno sheet."));
 });
 
+test("LICENSE, NOTICE.md, and non-affiliation disclaimer ship", () => {
+  const fs = require("fs"), path = require("path");
+  assert.ok(fs.readFileSync(path.join(__dirname, "LICENSE"), "utf8").indexOf("MIT License") === 0);
+  assert.ok(fs.readFileSync(path.join(__dirname, "NOTICE.md"), "utf8").indexOf("SIL Open Font License 1.1") >= 0);
+  assert.ok(fs.readFileSync(path.join(__dirname, "index.html"), "utf8")
+    .indexOf("Not affiliated with or endorsed by Harley-Davidson") >= 0);
+});
 console.log(passed + " tests passed, 0 failed");

@@ -24,6 +24,13 @@ import pathlib
 import socketserver
 import threading
 
+def goto_tab(page, selector):
+    """Click a nav tab, opening the More row first if it lives there."""
+    el = page.locator(selector).first
+    if not el.is_visible():
+        page.click("#nav-more")
+    el.click()
+
 ROOT = pathlib.Path(__file__).parent
 
 
@@ -85,12 +92,12 @@ def main():
             info = page.inner_text("#a-baseline-info")
             assert "82 lb-ft" in info, "baseline info missing stock torque: %r" % info
 
-            # 3. Preset: 1995 Fat Boy -> Super E + drag pipes.
-            page.click("text=1995 Fat Boy (1340)")
+            # 3. Preset: 1995 Fat Boy demo, stock 1340.
+            page.click("text=1995 Fat Boy (demo, stock 1340)")
             page.wait_for_timeout(500)
             text = page.inner_text("#results-a")
-            assert "69.6" in text, "Fat Boy preset should show 69.6 hp: %r" % text[:200]
-            assert "Super E" in text, "factor list should name the Super E"
+            assert "69.1" in text, "Fat Boy demo preset should show 69.1 hp: %r" % text[:200]
+            assert "stock baseline" in text.lower(), "demo preset is the stock baseline: %r" % text[:200]
 
             # 4. Phoenix summer SAE card.
             page.click("#sae-phx-summer")
@@ -100,7 +107,7 @@ def main():
             assert "110" in text and "1,100" in text, "SAE card missing PHX conditions"
 
             # 5. Compare tab: A vs B with a different carb.
-            page.click(".nav button[data-view='view-compare']")
+            goto_tab(page, ".nav button[data-view='view-compare']")
             page.wait_for_selector("#compare-a-summary >> text=Combo A")
             page.select_option("#b-carb", "hsr48")
             page.select_option("#b-exhaust", "two-into-1")
@@ -114,7 +121,7 @@ def main():
             assert page.query_selector("#results-compare svg.chart"), "no compare chart"
 
             # 6. Catalog tab: all three tables render with real rows.
-            page.click(".nav button[data-view='view-catalog']")
+            goto_tab(page, ".nav button[data-view='view-catalog']")
             page.wait_for_selector("#catalog table", timeout=10000)
             ctext = page.inner_text("#catalog")
             assert "Knucklehead" in ctext and "Milwaukee-Eight" in ctext
@@ -125,7 +132,7 @@ def main():
             assert len(rows) > 100, "catalog should have 100+ rows, got %d" % len(rows)
 
             # 7. About tab renders.
-            page.click(".nav button[data-view='view-about']")
+            goto_tab(page, ".nav button[data-view='view-about']")
             assert "SAE J1349" in page.inner_text("#view-about")
 
             # 8. Cam select follows the baseline family (Evo BT cams only).

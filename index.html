@@ -5,12 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#070709">
 <title>Pocket Garage Dyno</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Archivo+Narrow:wght@400;500;600;700&family=UnifrakturCook:wght@700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="styles.css">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 </head>
 <body>
 <header class="top">
@@ -31,9 +29,9 @@
     wheel).</p>
 
     <div class="card">
-      <h3 style="margin-top:0">Presets — example bikes</h3>
+      <h3 style="margin-top:0">Start from the demo bike</h3>
       <div class="preset-row" id="preset-row"></div>
-      <p class="muted">Presets are starting points, not gospel — tweak any
+      <p class="muted">The demo is a stock 1995 Fat Boy — a starting point, not gospel — tweak any
       field after loading one. They describe example bikes, not anyone's
       actual build sheet.</p>
     </div>
@@ -241,7 +239,7 @@
     <div class="card">
       <h3 style="margin-top:0">What it is</h3>
       <p>A Desktop-Dyno-style estimator, in the spirit of the one
-      Joshua's dad used to bench-race builds on the family computer.
+      bench-racers used to run on the family computer.
       You describe a combination of parts; it estimates crank
       horsepower and torque across the rev range and draws the curves.</p>
       <h3>How the math works</h3>
@@ -325,15 +323,44 @@
 
 <nav class="nav">
   <button data-view="view-dyno" class="active">Dyno</button>
-  <button data-view="view-compare">Compare</button>
+  <button data-view="view-compare" class="nav-secondary">Compare</button>
   <button data-view="view-history">History</button>
-  <button data-view="view-catalog">Catalog</button>
-  <button data-view="view-about">About</button>
+  <button data-view="view-catalog" class="nav-secondary">Catalog</button>
+  <button data-view="view-about" class="nav-secondary">About</button>
+  <button type="button" class="morebtn" id="nav-more" aria-expanded="false">More</button>
 </nav>
 
 <script src="dyno.js"></script>
 <script src="handoff.js"></script>
 <script src="sw-update.js"></script>
 <script src="app.js"></script>
+
+<script>
+/* More-nav: secondary tabs behind one More button. Picking one closes
+   the row and the More button carries its name, so you can always see
+   where you are. No tab or view is removed. */
+(function () {
+  var nav = document.querySelector('.bottomnav, .nav');
+  var more = document.getElementById('nav-more');
+  if (!nav || !more) return;
+  function sync() {
+    var active = nav.querySelector('.nav-secondary.active');
+    more.textContent = active ? 'More \u00b7 ' + active.textContent.trim() : 'More';
+    more.classList.toggle('active', !!active);
+    more.setAttribute('aria-expanded', nav.classList.contains('more-open') ? 'true' : 'false');
+  }
+  more.addEventListener('click', function () {
+    nav.classList.toggle('more-open'); sync();
+  });
+  nav.querySelectorAll('button:not(#nav-more)').forEach(function (b) {
+    b.addEventListener('click', function () {
+      nav.classList.remove('more-open');
+      setTimeout(sync, 0);
+    });
+  });
+  sync();
+})();
+</script>
+<footer><p class="disclaimer">Independent project. Not affiliated with or endorsed by Harley-Davidson, S&S Cycle, Keihin, or Clymer. All trademarks belong to their owners.</p></footer>
 </body>
 </html>

@@ -23,8 +23,8 @@ combos before spending money, not for bragging rights.
   throttle body (21 cataloged), camshaft (126 cataloged, stock grinds
   plus Andrews, S&S, Wood, Feuling, Zippers, Screamin' Eagle, Crane,
   Leinweber, JIMS, Cycle-Rama, V-Thunder, Comp Cams), exhaust, heads,
-  air cleaner, fuel, rev limit. Three one-tap presets for example
-  bikes (1995 Fat Boy, 1990 Softail, 1947 Knucklehead). Results show
+  air cleaner, fuel, rev limit. One one-tap demo preset: a stock 1995
+  Fat Boy (1340). Results show
   peak HP and torque with rpm, the full HP/torque curves as a chart,
   the curve table every 100 rpm, what each mod contributed, and what
   the motor makes in the air you set (temperature + altitude). A
@@ -80,7 +80,7 @@ download and nothing to fetch from the network.
 To test after editing the engine:
 
 ```bash
-node test.js            # 70 engine tests, no dependencies
+node test.js            # 84 engine tests, no dependencies
 python3 test_ui.py      # real-browser UI test (Playwright, see TESTING.md)
 ```
 
@@ -89,18 +89,9 @@ python3 test_ui.py      # real-browser UI test (Playwright, see TESTING.md)
 Open the app and tap a preset — the dyno runs immediately:
 
 ```
-1995 Fat Boy (1340) — S&S Super E, stock cam, drag pipes, high-flow air
-  ESTIMATE: 69.6 hp @ 5,100 rpm / 81.2 ft-lb @ 3,600 rpm (crank)
+1995 Fat Boy (demo, stock 1340) — stock CV40, stock cam, stock exhaust
+  ESTIMATE: 69.1 hp @ 5,000 rpm / 82 ft-lb @ 3,600 rpm (crank)
   Stock 1340: 69 hp @ 5,000 / 82 ft-lb @ 3,600
-  What moved it: Super E, drag pipes (cost low-end torque), high-flow air
-
-1990 Softail (1340) — stock CV40, stock cam, drag pipes
-  ESTIMATE: 68.1 hp @ 5,100 rpm / 79.5 ft-lb @ 3,600 rpm (crank)
-  Drag pipes alone cost a little low-end with nothing else added.
-
-1947 Knucklehead (74) — stock Linkert M74B, stock cam
-  ESTIMATE: 48.0 hp @ 5,000 rpm / 58.0 ft-lb @ 3,100 rpm (crank)
-  (Peak torque estimated from published HP — see "On specs".)
 ```
 
 Or build a Stage 1 Evo by hand — 1340, HSR42, Andrews EV27,
@@ -224,17 +215,18 @@ rules it follows:
 | `index.html` | App shell (Dyno / Compare / History / Catalog / About) |
 | `dyno.js` | Engine + all catalogs (source of truth) |
 | `app.js` | UI — forms, charts, catalog tables, run history, wiring |
-| `test.js` | 70 engine tests — `node test.js` |
+| `test.js` | 84 engine tests — `node test.js` |
 | `test_ui.py` | Real-browser UI test (Playwright) — see TESTING.md |
 | `styles.css` | Shop-manual styling, big touch targets |
 | `sw.js` | Service worker — caches the app for offline use |
 | `manifest.webmanifest` | Install metadata (name, icons, colors) |
 | `icons/` | App icons (192/512 PNG + SVG) |
+| `LICENSE` / `NOTICE.md` | MIT license / third-party notices (embedded OFL fonts) |
 | `make_icons.py` | Renders the PNG icons from the gauge design |
 
 ## Testing
 
-See [TESTING.md](TESTING.md) for the full test log: 70 engine tests
+See [TESTING.md](TESTING.md) for the full test log: 84 engine tests
 (`node test.js`), a real-browser UI test that drives the
 actual app in headless Chromium (presets, run, compare, catalog,
 history, offline cache), and a static-server check that every asset serves.
@@ -253,3 +245,7 @@ history, offline cache), and a static-server check that every asset serves.
 ## License
 
 MIT. Do whatever you want with it — it's a garage tool.
+
+## Disclaimer
+
+Independent project. Not affiliated with or endorsed by Harley-Davidson, S&S Cycle, Keihin, or Clymer. All trademarks belong to their owners.

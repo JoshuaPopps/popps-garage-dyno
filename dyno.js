@@ -2941,43 +2941,13 @@ const DATA = {
  },
  "PRESETS": {
   "fatboy": {
-   "label": "1995 Fat Boy (1340)",
-   "combo": {
-    "baseline": "evo-1340",
-    "displacement_ci": null,
-    "compression": null,
-    "carb": "ss-e",
-    "cam": "stock-evo",
-    "exhaust": "drag-pipes",
-    "heads": "stock",
-    "air": "high-flow",
-    "fuel": "pump",
-    "rev_limit": null
-   }
-  },
-  "softail90": {
-   "label": "1990 Softail (1340)",
+   "label": "1995 Fat Boy (demo, stock 1340)",
    "combo": {
     "baseline": "evo-1340",
     "displacement_ci": null,
     "compression": null,
     "carb": "cv40",
     "cam": "stock-evo",
-    "exhaust": "drag-pipes",
-    "heads": "stock",
-    "air": "stock",
-    "fuel": "pump",
-    "rev_limit": null
-   }
-  },
-  "knuckle": {
-   "label": "1947 Knucklehead (74)",
-   "combo": {
-    "baseline": "knuckle-74",
-    "displacement_ci": null,
-    "compression": null,
-    "carb": "linkert-m74b",
-    "cam": "stock-knuckle",
     "exhaust": "stock",
     "heads": "stock",
     "air": "stock",

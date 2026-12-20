@@ -1,7 +1,7 @@
 /* Pocket Garage Dyno service worker — caches the app shell so the
  * dyno works offline in the garage. Plain JavaScript, no runtime
  * download, no network at all. Version the cache name on release. */
-var CACHE = 'garage-dyno-v18';
+var CACHE = 'garage-dyno-v20';
 var ASSETS = [
   './', './index.html', './dyno.js', './handoff.js', './app.js', './sw-update.js', './styles.css',
   './manifest.webmanifest',
@@ -41,7 +41,7 @@ self.addEventListener('fetch', function (event) {
     caches.match(event.request, { ignoreSearch: true }).then(function (cached) {
       return cached || fetch(event.request).then(function (resp) {
         // Cache successful same-origin responses for offline use.
-        if (resp && resp.status === 200) {
+        if (resp && resp.status === 200 && new URL(event.request.url).origin === self.location.origin) {
           var copy = resp.clone();
           caches.open(CACHE).then(function (cache) {
             cache.put(event.request, copy);

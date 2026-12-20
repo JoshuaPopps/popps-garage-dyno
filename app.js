@@ -503,8 +503,9 @@ function renderSendPanel(id) {
   html.push("<p>Which bike is this run for? The dyno does not know — " +
     "a run carries no bike, and the baseline alone cannot tell " +
     "(the Evo 1340 could be either the Fat Boy or the Softail).</p>");
-  for (var k = 0; k < Dyno_Handoff.ROSTER.length; k++) {
-    var b = Dyno_Handoff.ROSTER[k];
+  var roster = Dyno_Handoff.profileRoster();
+  for (var k = 0; k < roster.length; k++) {
+    var b = roster[k];
     html.push('<label><input type="radio" name="send-bike" value="' + esc(b.rosterKey) + '"> ' +
       esc(b.name) + ' <span class="muted">(' + esc(b.carb) + ")</span></label>");
   }
@@ -528,9 +529,9 @@ function renderSendPanel(id) {
       el("send-note").textContent = "Pick a bike first.";
       return;
     }
-    var bike = Dyno_Handoff.bikeForKey(picked.value);
+    var bike = Dyno_Handoff.bikeForKey(picked.value, Dyno_Handoff.profileRoster());
     try {
-      window.location.href = Dyno_Handoff.buildUrl(rec, bike);
+      window.location.href = Dyno_Handoff.buildUrl(rec, bike, Dyno_Handoff.profileRoster());
     } catch (e) {
       el("send-note").textContent = "Could not send: " + e.message;
     }
@@ -997,7 +998,7 @@ function init() {
 }
 
 /* Tab nav + service worker. Plain JS, runs before anything else. */
-document.querySelectorAll(".nav button").forEach(function (btn) {
+document.querySelectorAll(".nav button[data-view]").forEach(function (btn) {
   btn.addEventListener("click", function () {
     document.querySelectorAll(".nav button").forEach(function (b) { b.classList.remove("active"); });
     btn.classList.add("active");
