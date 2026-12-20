@@ -1,8 +1,9 @@
 /* Pocket Garage Dyno service worker — caches the app shell so the
  * dyno works offline in the garage. Plain JavaScript, no runtime
  * download, no network at all. Version the cache name on release. */
-var CACHE = 'garage-dyno-v20';
+var CACHE = 'garage-dyno-v22';
 var ASSETS = [
+  './polish.css', './polish.js', './bike-hero.js',
   './', './index.html', './dyno.js', './handoff.js', './app.js', './sw-update.js', './styles.css',
   './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png'
