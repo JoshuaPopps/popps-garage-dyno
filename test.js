@@ -582,9 +582,9 @@ test("handoff wiring: history rows offer Send, the panel asks, send stays blocke
   assert.ok(appjs.includes("Dyno_Handoff.buildUrl"), "send goes through Dyno_Handoff.buildUrl");
   assert.ok(appjs.includes("window.location.href"), "send opens the build-sheets link");
 });
-test("sw.js precaches handoff.js at cache v20", () => {
+test("sw.js precaches handoff.js at cache v25", () => {
   const sw = fs.readFileSync(path.join(__dirname, "sw.js"), "utf8");
-  assert.ok(sw.includes("garage-dyno-v24"), "cache version bumped to v20");
+  assert.ok(sw.includes("garage-dyno-v25"), "cache version bumped to v25");
   assert.ok(sw.includes("k !== CACHE && k.indexOf('garage-dyno-') === 0"),
     "activate deletes only own-prefix caches (siblings share the origin)");
   assert.ok(sw.includes("handoff.js"), "handoff.js is precached for offline use");
