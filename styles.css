@@ -177,7 +177,9 @@ button, .btn {
   box-shadow: var(--shadow);
   cursor: pointer;
 }
-button:hover { transform: translate(-1px, -2px); box-shadow: var(--shadow), var(--glow); }
+@media (hover: hover) {
+  button:hover { transform: translate(-1px, -2px); box-shadow: var(--shadow), var(--glow); }
+}
 button:active { transform: translate(2px, 2px); box-shadow: var(--shadow); }
 button.secondary { background: var(--panel-2); color: var(--ink); border: 1px solid var(--line-strong); }
 button.danger { background: var(--signal); color: #fff; border-color: var(--signal); }
@@ -229,7 +231,7 @@ legend {
 .estimate-banner {
   background: var(--panel);
   border: 1px solid var(--line);
-  border-left: 4px solid var(--accent);
+  border-top: 4px solid var(--accent);
   border-radius: var(--radius);
   padding: 10px 14px;
   margin: 12px 0;
@@ -276,7 +278,7 @@ tr.delta-neg td { color: var(--signal); font-weight: 700; }
 .warn {
   background: var(--panel);
   border: 1px solid var(--line);
-  border-left: 4px solid var(--signal);
+  border-top: 4px solid var(--signal);
   padding: 10px 12px;
   border-radius: var(--radius);
   margin: 10px 0;
@@ -285,7 +287,7 @@ tr.delta-neg td { color: var(--signal); font-weight: 700; }
 .note {
   background: var(--panel);
   border: 1px solid var(--line);
-  border-left: 4px solid var(--accent);
+  border-top: 4px solid var(--accent);
   padding: 10px 12px;
   border-radius: var(--radius);
   margin: 10px 0;
